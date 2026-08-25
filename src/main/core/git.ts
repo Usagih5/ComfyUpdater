@@ -1,0 +1,267 @@
+import { existsSync, readFileSync, writeFileSync, appendFileSync } from "fs";
+import { join } from "path";
+import { execFile } from "child_process";
+import { AppSettings, VersionInfo } from "../../shared/types.js";
+import { buildEnv, runAsync, LogFn, execFileAsync } from "./env.js";
+
+export function gitDir(rootDir: string): string {
+  return join(rootDir, "ComfyUI");
+}
+
+// 设置当前仓库代理（不污染全局）
+export async function setProxy(settings: AppSettings, onLog: LogFn): Promise<void> {
+  if (!settings.proxyHost || !settings.proxyPort) return;
+  const proxy = `http://${settings.proxyHost}:${settings.proxyPort}`;
+  await runAsync(
+    "git",
+    ["config", "http.proxy", proxy],
+    { cwd: gitDir(settings.rootDir), env: buildEnv(settings) },
+    onLog
+  );
+  await runAsync(
+    "git",
+    ["config", "https.proxy", proxy],
+    { cwd: gitDir(settings.rootDir), env: buildEnv(settings) },
+    onLog
+  );
+}
+
+export async function fetchTags(settings: AppSettings, onLog: LogFn): Promise<void> {
+  await setProxy(settings, onLog);
+  const code = await runAsync(
+    "git",
+    ["fetch", "--tags", "--force"],
+    { cwd: gitDir(settings.rootDir), env: buildEnv(settings) },
+    onLog
+  );
+  if (code !== 0) throw new Error("git fetch --tags 失败");
+}
+
+// GitHub releases 源码包大小缓存
+let releaseSizeCache: Map<string, number> | null = null;
+
+async function fetchReleaseSizeMap(): Promise<Map<string, number>> {
+  if (releaseSizeCache) return releaseSizeCache;
+  releaseSizeCache = new Map();
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    const res = await fetch("https://api.github.com/repos/comfyanonymous/ComfyUI/releases?per_page=100", {
+      signal: controller.signal,
+      headers: { "User-Agent": "ComfyUpdater" },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return releaseSizeCache;
+    const releases = (await res.json()) as any[];
+    for (const r of releases) {
+      const tag = r.tag_name as string | undefined;
+      const assets = r.assets as any[] | undefined;
+      if (!tag || !assets) continue;
+      const source = assets.find((a) => /source\.code\.(tar\.gz|zip)/i.test(a.name || ""));
+      if (source && typeof source.size === "number") {
+        releaseSizeCache.set(tag, source.size);
+      }
+    }
+  } catch {
+    /* 忽略网络失败 */
+  }
+  return releaseSizeCache;
+}
+
+// 异步获取 GitHub release 源码包大小，逐个回调（先快后补）
+export async function fetchReleaseSizes(
+  settings: AppSettings,
+  onSize: (tag: string, bytes: number) => void
+): Promise<void> {
+  const sizeMap = await fetchReleaseSizeMap();
+  for (const [tag, bytes] of sizeMap.entries()) {
+    onSize(tag, bytes);
+  }
+}
+
+// 列出所有 tag（按版本号排序），并标记当前
+export async function listVersions(settings: AppSettings): Promise<Omit<VersionInfo, "isCurrent">[]> {
+  const repo = gitDir(settings.rootDir);
+  const env = buildEnv(settings);
+
+  const tags = await new Promise<string>((resolve) => {
+    execFile("git", ["tag", "--list"], { cwd: repo, env }, (err: Error | null, out: string) => {
+      resolve(err ? "" : out);
+    });
+  });
+  const list = tags
+    .split(/\r?\n/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .map((tag) => ({ tag, isStable: /^v\d+\.\d+\.\d+$/.test(tag) }));
+
+  // 版本号排序（稳定版在前）
+  list.sort((a, b) => {
+    const pa = a.tag.replace(/^v/, "").split(".").map(Number);
+    const pb = b.tag.replace(/^v/, "").split(".").map(Number);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const x = pa[i] || 0;
+      const y = pb[i] || 0;
+      if (x !== y) return y - x; // 降序
+    }
+    return 0;
+  });
+
+  // 追加 master（开发版）
+  list.push({ tag: "master", isStable: false });
+
+  // 一次性批量获取所有 tag 的 commit + 提交日期（避免每 tag 起两个 git 进程）
+  const metaMap = new Map<string, { commit: string; publishedAt: string }>();
+  const tagOnlyList = list.filter((v) => v.tag !== "master");
+  if (tagOnlyList.length > 0) {
+    const bulk = await new Promise<string>((resolve) => {
+      let out = "";
+      const child = execFile(
+        "git",
+        [
+          "for-each-ref",
+          "--format=%(refname:short)|%(objectname:short)|%(creatordate:iso8601)",
+          "refs/tags",
+        ],
+        { cwd: repo, env }
+      );
+      child.stdout?.on("data", (data: Buffer) => {
+        out += data.toString();
+      });
+      child.stderr?.on("data", () => {});
+      child.on("exit", () => resolve(out));
+    });
+    for (const line of bulk.split(/\r?\n/)) {
+      const [tag, commit, date] = line.trim().split("|");
+      if (tag && commit) {
+        metaMap.set(tag, { commit: commit.slice(0, 7), publishedAt: date || "" });
+      }
+    }
+  }
+
+  return list.map((v) => ({
+    ...v,
+    commit: v.tag === "master" ? undefined : metaMap.get(v.tag)?.commit,
+    publishedAt: v.tag === "master" ? "" : metaMap.get(v.tag)?.publishedAt || "",
+    sizeBytes: 0,
+  }));
+}
+
+export async function currentRef(settings: AppSettings): Promise<{ tag: string; commit: string }> {
+  const repo = gitDir(settings.rootDir);
+  const env = buildEnv(settings);
+  // 全异步并行执行；tag 解析三级回退：精确 tag → 最近 tag(describe) → 分支名
+  const [head, exact, near, branch] = await Promise.all([
+    execFileAsync("git", ["rev-parse", "HEAD"], { cwd: repo, env }),
+    execFileAsync("git", ["describe", "--tags", "--exact-match", "HEAD"], { cwd: repo, env }),
+    execFileAsync("git", ["describe", "--tags"], { cwd: repo, env }),
+    execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: repo, env }),
+  ]);
+  const commit = head.code === 0 ? head.stdout.trim() : "";
+  let tag = "";
+  if (exact.code === 0 && exact.stdout.trim()) {
+    tag = exact.stdout.trim(); // 正好在 tag 上：v0.31.1
+  } else if (near.code === 0 && near.stdout.trim()) {
+    // git describe --tags 返回最近 tag + 偏移：v0.22.0-83-gcd45f42a
+    // 截断成友好格式：v0.22.0 (+83)，去掉长哈希
+    const m = near.stdout.trim().match(/^(.+)-(\d+)-g[0-9a-f]+$/);
+    tag = m ? `${m[1]} (+${m[2]})` : near.stdout.trim();
+  } else if (branch.code === 0 && branch.stdout.trim() && branch.stdout.trim() !== "HEAD") {
+    tag = branch.stdout.trim();
+  } else {
+    tag = commit ? commit.slice(0, 7) : "unknown"; // 兜底显示短哈希
+  }
+  return { tag, commit };
+}
+
+// 借鉴 ComfyUI-Manager switch：stash + checkout + clean
+export async function switchTo(settings: AppSettings, target: string, onLog: LogFn): Promise<void> {
+  await setProxy(settings, onLog);
+  const repo = gitDir(settings.rootDir);
+  const env = buildEnv(settings, repo);
+
+  await runAsync("git", ["stash", "--include-untracked"], { cwd: repo, env }, onLog);
+  const code = await runAsync("git", ["checkout", target], { cwd: repo, env }, onLog);
+  if (code !== 0) throw new Error(`切换到 ${target} 失败`);
+  await runAsync("git", ["clean", "-fd"], { cwd: repo, env }, onLog);
+}
+
+export async function isGitRepo(rootDir: string): Promise<boolean> {
+  return existsSync(join(gitDir(rootDir), ".git"));
+}
+
+// 读取 origin remote 地址，用于判断是否为官方仓库
+export async function getRemoteUrl(settings: AppSettings): Promise<string> {
+  const repo = gitDir(settings.rootDir);
+  const env = buildEnv(settings);
+  const r = await execFileAsync("git", ["remote", "get-url", "origin"], { cwd: repo, env });
+  return r.code === 0 ? r.stdout.trim() : "";
+}
+
+// 当前仓库 .git 目录的绝对路径（用于诊断日志）
+export function gitDirPath(rootDir: string): string {
+  return join(gitDir(rootDir), ".git");
+}
+
+// 用户数据目录，初始化 git 前必须确保被 .gitignore 忽略
+const USER_DIRS = ["models/", "output/", "input/", "user/", "custom_nodes/", "*.7z", "backups/"];
+
+function ensureGitignore(repo: string, onLog: LogFn): void {
+  const gi = join(repo, ".gitignore");
+  const needed = new Set(USER_DIRS);
+  if (existsSync(gi)) {
+    const content = readFileSync(gi, "utf-8");
+    content.split(/\r?\n/).forEach((line) => {
+      const t = line.trim();
+      if (t && !t.startsWith("#")) needed.delete(t.replace(/^\//, ""));
+    });
+  }
+  if (needed.size === 0) return;
+  const lines = Array.from(needed);
+  onLog("info", `补全 .gitignore 忽略项: ${lines.join(", ")}`);
+  if (existsSync(gi)) {
+    appendFileSync(gi, "\n# ComfyUpdater auto-added\n" + lines.join("\n") + "\n");
+  } else {
+    writeFileSync(gi, "# ComfyUpdater auto-added\n" + lines.join("\n") + "\n");
+  }
+}
+
+// 把官方 zip 安装目录原地初始化为一个可用于版本切换的 git 仓库
+export async function initGitRepo(settings: AppSettings, onLog: LogFn): Promise<void> {
+  const repo = gitDir(settings.rootDir);
+  const env = buildEnv(settings);
+  await setProxy(settings, onLog);
+
+  onLog("info", "在目标目录初始化 git 仓库...");
+  let code = await runAsync("git", ["init"], { cwd: repo, env }, onLog);
+  if (code !== 0) throw new Error("git init 失败");
+
+  code = await runAsync(
+    "git",
+    ["remote", "add", "origin", "https://github.com/comfyanonymous/ComfyUI.git"],
+    { cwd: repo, env },
+    onLog
+  );
+  // remote 可能已存在，忽略错误继续
+  if (code !== 0) {
+    onLog("warn", "remote add 失败或已存在，继续 fetch...");
+  }
+
+  onLog("info", "拉取官方仓库 tag 列表...");
+  code = await runAsync("git", ["fetch", "origin", "--tags", "--depth", "1"], { cwd: repo, env }, onLog);
+  if (code !== 0) throw new Error("git fetch tags 失败");
+
+  // 保护用户数据：确保 models/output/input/user/custom_nodes 被忽略
+  ensureGitignore(repo, onLog);
+
+  // 把当前 zip 已有文件提交为 baseline，否则 checkout tag 会冲突
+  onLog("info", "将当前文件登记为初始快照...");
+  await runAsync("git", ["config", "user.email", "comfyupdater@local"], { cwd: repo, env }, onLog);
+  await runAsync("git", ["config", "user.name", "ComfyUpdater"], { cwd: repo, env }, onLog);
+  await runAsync("git", ["add", "-A"], { cwd: repo, env }, onLog);
+  code = await runAsync("git", ["commit", "-m", "baseline: init from official zip"], { cwd: repo, env }, onLog);
+  if (code !== 0) {
+    onLog("warn", "初始 commit 失败（可能是空提交），继续...");
+  }
+}
+

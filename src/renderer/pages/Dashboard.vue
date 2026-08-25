@@ -1,0 +1,507 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, onUpdated, computed, ref, nextTick } from "vue";
+import { store } from "../store";
+import LogPanel from "../components/LogPanel.vue";
+import { invoke } from "../composables/useApi";
+import { Play, Cpu, ArrowUpRight, ShieldCheck, GitCommit, Boxes, Layers, Thermometer, MemoryStick, MonitorSmartphone } from "lucide-vue-next";
+
+defineProps<{ refresh: () => void }>();
+
+function launchGPU() {
+  invoke("launch", "gpu");
+}
+function launchCPU() {
+  invoke("launch", "cpu");
+}
+function goVersions() {
+  store.currentPage = "versions";
+}
+
+async function loadSystemInfo() {
+  try {
+    store.systemInfo = await invoke("getSystemInfo");
+  } catch {
+    // ignore
+  }
+}
+
+let systemTimer: ReturnType<typeof setInterval> | null = null;
+
+function fmtTemp(c: number | null | undefined): string {
+  if (c === null || c === undefined) return "—";
+  return `${Math.round(c)}°C`;
+}
+function fmtMem(used: number, total: number): string {
+  return `${used.toFixed(1)} / ${total.toFixed(1)} GB`;
+}
+function compactGpuName(name: string): string {
+  if (!name) return "Unknown GPU";
+  let n = name.trim();
+  // 去掉商标符号和多余空格
+  n = n.replace(/[®™]|\(TM\)|\(R\)/gi, "").replace(/\s+/g, " ").trim();
+  // 常见虚拟/无关注删去
+  if (/virtual adapter|gameviewer|microsoft basic|remote display/i.test(n)) return "—";
+  // 提取厂商 + 核心词（保留 SUPER / Ti 等后缀）
+  const nvidia = n.match(/NVIDIA\s+(?:GeForce\s+)?(RTX|GTX)\s*(\d{3,4})\s*(SUPER|Ti|TI|Max-Q|MAX-Q)?/i);
+  if (nvidia) {
+    const suffix = nvidia[3] ? ` ${nvidia[3]}` : "";
+    return `NVIDIA ${nvidia[1]} ${nvidia[2]}${suffix}`;
+  }
+  const amd = n.match(/AMD\s+Radeon\s*(\w+)/i);
+  if (amd) return `AMD Radeon ${amd[1]}`;
+  const intel = n.match(/Intel\s*(\w*)\s*Graphics/i);
+  if (intel) return `Intel ${intel[1] ? intel[1] + " " : ""}Graphics`.trim();
+  // 兜底：取前两个词
+  const parts = n.split(/\s+/);
+  return parts.slice(0, 2).join(" ");
+}
+function compactCpuName(name: string): string {
+  if (!name) return "—";
+  let n = name.trim().replace(/[®™]|\(TM\)|\(R\)/gi, "").replace(/\s+/g, " ").trim();
+  // 提取核心型号
+  const amd = n.match(/Ryzen\s+\d+\s+[0-9A-Za-z]+/i);
+  if (amd) return amd[0];
+  const intel = n.match(/Core\s+i\d+-?\d+[A-Za-z]*/i);
+  if (intel) return intel[0];
+  // 兜底：取前 5 个词
+  const parts = n.split(/\s+/);
+  return parts.slice(0, 5).join(" ");
+}
+
+const visibleGpus = computed(() => {
+  if (!store.systemInfo) return [];
+  return store.systemInfo.gpus.filter((g) => compactGpuName(g.model) !== "—");
+});
+
+const terminalWrap = ref<HTMLElement | null>(null);
+const terminalHead = ref<HTMLElement | null>(null);
+const terminalNode = ref<HTMLElement | null>(null);
+
+function syncTerminalHead() {
+  nextTick(() => {
+    if (!terminalWrap.value || !terminalHead.value || !terminalNode.value) return;
+    const wrapH = terminalWrap.value.clientHeight;
+    const nodeH = terminalNode.value.clientHeight;
+    // head 底部对齐 node 顶部，保持固定间距
+    terminalHead.value.style.bottom = `${wrapH - (wrapH - nodeH)}px`;
+  });
+}
+
+onMounted(() => {
+  loadSystemInfo();
+  systemTimer = setInterval(loadSystemInfo, 5000);
+  window.addEventListener("resize", syncTerminalHead);
+  syncTerminalHead();
+});
+onUpdated(() => {
+  syncTerminalHead();
+});
+onUnmounted(() => {
+  if (systemTimer) clearInterval(systemTimer);
+  window.removeEventListener("resize", syncTerminalHead);
+});
+</script>
+
+<template>
+  <div class="py-6 h-full w-full max-w-6xl mx-auto flex flex-col gap-5">
+    <!-- Hero 大卡（floria 原版 H1 模式：tracking-tighter leading-[0.9] + white/70 italic 点缀
+         + accent/5 blur-[120px] 背景光晕 + 按钮三变体） -->
+    <div class="bezel-shell relative shrink-0" v-reveal="{ variant: 'scale', scale: 0.985 }">
+      <div class="bezel-core p-6 sm:p-7 relative overflow-hidden">
+        <div class="lumen-tag lumen-tag-hero">
+          <div class="lumen-tag-row"><span class="lumen-tag-line" /><span class="lumen-tag-text">[ OVERVIEW ]</span></div>
+          <span class="lumen-time">SYSTEM / {{ store.systemInfo?.timestamp || "—" }}</span>
+        </div>
+        <div class="bg-glow -right-24 -top-24 w-96 h-96"></div>
+        <div class="relative flex flex-col lg:flex-row gap-6 lg:gap-10 items-start lg:items-center">
+          <!-- 左侧：标题与操作 -->
+          <div class="lg:w-7/12 flex flex-col justify-center">
+            <span class="eyebrow w-fit" v-reveal="{ variant: 'fade', delay: 40 }">ComfyUI 安全更新中枢</span>
+            <h1
+              class="text-[30px] sm:text-[42px] font-bold text-paper mt-4 mb-5 tracking-tighter leading-[0.92] text-balance"
+              v-reveal="{ y: 30, delay: 110 }"
+            >
+              升级前自动备份<br />
+              <span class="display">失败自动回滚.</span>
+            </h1>
+            <p
+              class="text-paper-dim text-[13px] mt-4 max-w-[60ch]"
+              v-reveal="{ y: 22, delay: 200 }"
+            >
+              针对官方便携版 ComfyUI 的图形化管理器：探测环境、切换版本、整目录备份与一键还原。
+            </p>
+
+            <div class="flex flex-wrap items-center gap-3 mt-5" v-reveal="{ y: 20, delay: 290 }">
+              <button
+                @click="launchGPU"
+                class="group btn-solid h-12 px-7 text-[14px]"
+              >
+                <Play :stroke-width="2" class="w-4 h-4" />
+                启动 (GPU)
+                <ArrowUpRight
+                  :stroke-width="2"
+                  class="w-3.5 h-3.5 transition-transform duration-300 ease-spring group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                />
+              </button>
+              <button @click="launchCPU" class="btn-ghost pill h-12 px-7 text-[14px] flex items-center gap-2 cursor-pointer">
+                <Cpu :stroke-width="1.5" class="w-4 h-4" />
+                启动 (CPU)
+              </button>
+              <button @click="goVersions" class="btn-ghost pill h-12 px-7 text-[14px] flex items-center gap-2 cursor-pointer">
+                <ArrowUpRight :stroke-width="1.5" class="w-4 h-4" />
+                前往版本升级
+              </button>
+            </div>
+          </div>
+
+          <!-- 右侧：LUMEN 风格 TERMINAL_DEVICE -->
+          <div class="lg:w-5/12 self-stretch">
+            <div ref="terminalWrap" class="terminal-wrap terminal-animate relative h-full min-h-[140px]">
+              <div ref="terminalHead" class="terminal-head">
+                <!-- 标题标签（折线拐角处） -->
+                <div class="terminal-label">
+                  <div class="terminal-tag">[ TERMINAL_DEVICE ]</div>
+                  <p class="terminal-desc">捕获本机 CPU / GPU / 内存 / 温度实时数据</p>
+                </div>
+
+                <!-- 折线连接器 -->
+                <svg class="terminal-wire" viewBox="0 0 100 110" preserveAspectRatio="none">
+                  <polyline
+                    points="-20,18 8,18 25,110"
+                    fill="none"
+                    stroke="rgba(255,255,255,0.45)"
+                    stroke-width="1"
+                    vector-effect="non-scaling-stroke"
+                  />
+                </svg>
+              </div>
+
+              <!-- 右下方数据节点 -->
+              <div ref="terminalNode" class="terminal-node">
+                <div class="terminal-metrics">
+                  <div class="metric-row">
+                    <span class="metric-label flex items-center gap-1">
+                      <Cpu :stroke-width="1.5" class="w-3 h-3" />
+                      CPU
+                    </span>
+                    <span class="metric-value truncate">{{ store.systemInfo ? compactCpuName(store.systemInfo.cpuModel) : "—" }}</span>
+                  </div>
+                  <div class="metric-row">
+                    <span class="metric-label flex items-center gap-1">
+                      <MonitorSmartphone :stroke-width="1.5" class="w-3 h-3" />
+                      GPU
+                    </span>
+                    <span class="metric-value gpu-values">
+                      <template v-if="visibleGpus.length">
+                        <span v-for="(g, i) in visibleGpus" :key="i" class="gpu-name">
+                          {{ compactGpuName(g.model) }}<span v-if="g.vramMB" class="opacity-50"> ({{ Math.round(g.vramMB / 1024) }}GB)</span>
+                        </span>
+                      </template>
+                      <span v-else>—</span>
+                    </span>
+                  </div>
+                  <div class="metric-row">
+                    <span class="metric-label flex items-center gap-1">
+                      <MemoryStick :stroke-width="1.5" class="w-3 h-3" />
+                      MEM
+                    </span>
+                    <span class="metric-value">
+                      {{ store.systemInfo ? fmtMem(store.systemInfo.memoryUsedGB, store.systemInfo.memoryTotalGB) : "—" }}
+                    </span>
+                  </div>
+                  <div class="metric-row">
+                    <span class="metric-label flex items-center gap-1">
+                      <Thermometer :stroke-width="1.5" class="w-3 h-3" />
+                      TEMP
+                    </span>
+                    <span class="metric-value">
+                      CPU {{ fmtTemp(store.systemInfo?.cpuTempC) }} / GPU
+                      <template v-if="visibleGpus.length">
+                        <span v-for="(g, i) in visibleGpus" :key="i">{{ fmtTemp(g.tempC) }}<span v-if="i < visibleGpus.length - 1">·</span></span>
+                      </template>
+                      <span v-else>—</span>
+                    </span>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 状态 Bento（floria 式错落：md 下第二张下移，滚动滑入） -->
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div class="bezel-shell sm:col-span-1 relative" v-reveal="{ y: 24 }">
+        <div class="bezel-core p-5">
+          <div class="lumen-tag"><span class="lumen-tag-line" /><span class="lumen-tag-text">[ VERSION_NODE ]</span></div>
+          <div class="flex items-center gap-2 text-paper-faint mb-3">
+            <GitCommit :stroke-width="1.5" class="w-4 h-4" />
+            <span class="text-[11px] uppercase tracking-[0.18em]">当前版本</span>
+          </div>
+          <div class="text-paper font-bold text-[26px] tracking-tighter leading-none mt-1">
+            {{ store.status?.currentTag || "—" }}
+          </div>
+          <div class="text-paper-faint font-mono text-[11px] mt-1 truncate">
+            {{ store.status?.currentCommit.slice(0, 12) || "" }}
+          </div>
+        </div>
+      </div>
+
+      <div class="bezel-shell sm:col-span-1 sm:mt-6 relative" v-reveal="{ y: 24, delay: 90 }">
+        <div class="bezel-core p-5">
+          <div class="lumen-tag"><span class="lumen-tag-line" /><span class="lumen-tag-text">[ RUNTIME_NODE ]</span></div>
+          <div class="flex items-center gap-2 text-paper-faint mb-3">
+            <Layers :stroke-width="1.5" class="w-4 h-4" />
+            <span class="text-[11px] uppercase tracking-[0.18em]">Python / torch</span>
+          </div>
+          <div class="text-paper font-bold text-[22px] tracking-tighter leading-none mt-1">
+            {{ store.status?.pythonVersion.replace("Python ", "") || "—" }}
+          </div>
+          <div class="text-paper-dim font-mono text-[12px] mt-1">
+            {{ store.status?.torchVersion || "—" }}
+          </div>
+        </div>
+      </div>
+
+      <div class="bezel-shell sm:col-span-1 sm:mt-12 relative" v-reveal="{ y: 24, delay: 180 }">
+        <div class="bezel-core p-5">
+          <div class="lumen-tag"><span class="lumen-tag-line" /><span class="lumen-tag-text">[ BACKUP_VAULT ]</span></div>
+          <div class="flex items-center gap-2 text-paper-faint mb-3">
+            <Boxes :stroke-width="1.5" class="w-4 h-4" />
+            <span class="text-[11px] uppercase tracking-[0.18em]">备份数量</span>
+          </div>
+          <div class="text-paper font-bold text-[26px] tracking-tighter leading-none mt-1">
+            {{ store.status?.backupCount ?? 0 }}
+          </div>
+          <div class="text-paper-faint text-[11px] mt-1 flex items-center gap-1.5">
+            <ShieldCheck :stroke-width="1.5" class="w-3 h-3 text-ok" />
+            可一键回滚
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 日志预览：沾满剩余高度 -->
+    <div class="flex-1 min-h-0" v-reveal="{ y: 20, delay: 120 }">
+      <LogPanel />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+/* lumen 风格内容角标：淡蓝细线 + 大写标签 */
+.lumen-tag {
+  position: absolute;
+  top: 18px;
+  right: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.lumen-tag-line {
+  width: 24px;
+  height: 1px;
+  background: rgba(175, 221, 255, 0.5);
+}
+.lumen-tag-text {
+  font-family: "Manrope", Arial, sans-serif;
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  color: #afddff;
+  white-space: nowrap;
+}
+.lumen-tag-hero {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.lumen-tag-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lumen-time {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .lumen-tag {
+    display: none;
+  }
+}
+
+/* LUMEN 首页同款 TERMINAL_DEVICE 区域：位于 Hero 右侧列内 */
+.terminal-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.terminal-animate {
+  opacity: 0;
+  animation: terminalFade 0.9s cubic-bezier(0.33, 0, 0.1, 1) 0.16s both;
+}
+@keyframes terminalFade {
+  0% {
+    opacity: 0;
+  }
+  60% {
+    opacity: 0.4;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+.terminal-node {
+  transform-origin: center;
+  animation: nodePop 0.9s cubic-bezier(0.33, 0, 0.1, 1) 0.5s both;
+}
+@keyframes nodePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+  80% {
+    transform: scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.terminal-head {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 110px;
+  pointer-events: none;
+  z-index: 5;
+}
+.terminal-label {
+  position: absolute;
+  top: 0;
+  left: -42%;
+  max-width: 45%;
+  pointer-events: auto;
+}
+.terminal-tag {
+  font-family: "Manrope", Arial, sans-serif;
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  color: #afddff;
+  white-space: nowrap;
+  margin-bottom: 6px;
+}
+.terminal-desc {
+  margin-top: 6px;
+  max-width: 180px;
+  font-family: "Manrope", Arial, sans-serif;
+  font-size: 10px;
+  line-height: 14px;
+  color: rgba(255, 255, 255, 0.35);
+  text-align: left;
+}
+.terminal-wire {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  z-index: 1;
+}
+.terminal-node {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 100%;
+  min-height: 110px;
+  padding: 12px 16px 22px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(0, 0, 0, 0.22);
+  border-radius: 2px;
+  overflow: hidden;
+  pointer-events: auto;
+}
+.terminal-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.metric-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  line-height: 18px;
+}
+.metric-label {
+  color: rgba(255, 255, 255, 0.4);
+  font-family: "Manrope", Arial, sans-serif;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+.metric-value {
+  color: rgba(255, 255, 255, 0.8);
+  font-family: "JetBrains Mono", monospace;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.metric-value.gpu-values {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  white-space: normal;
+}
+.metric-value.gpu-values .gpu-name {
+  display: block;
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 1024px) {
+  .terminal-desc {
+    max-width: 140px;
+  }
+}
+@media (max-width: 640px) {
+  .terminal-wrap {
+    height: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .terminal-label,
+  .terminal-node {
+    position: relative;
+    top: auto;
+    left: auto;
+    bottom: auto;
+    right: auto;
+    width: 100%;
+  }
+  .terminal-wire {
+    display: none;
+  }
+  .terminal-desc {
+    display: none;
+  }
+}
+</style>

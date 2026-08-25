@@ -1,0 +1,551 @@
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap");
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================
+   ComfyUpdater 视觉系统 v4 —— floria 一比一复刻（暗色）
+   token 直接取自 floria 编译后 CSS：
+   · 底色 #0c0a09(stone-950) / Hero 纯黑 / 前景 #fafaf9(stone-50)
+   · muted-foreground #a8a29e(stone-400) / border #292524(stone-800)
+   · 卡片 rounded-3xl bg-zinc-900/30 backdrop-blur-sm border-white/5
+   · 主按钮 bg-white text-black hover:bg-white/90 rounded-full
+   · 徽章 border-white/20 bg-white/10 uppercase tracking-widest
+   · 输入框 bg-black/20 border-white/20 focus:ring-2 ring-white
+   · 斜体点缀 text-white/70 italic font-normal（同字体）
+   ============================================================ */
+@layer base {
+  :root.dark {
+    /* lumen 黑色主题：纯黑底 + 纯白字 + #AFDDFF 淡蓝强调 */
+    --c-void: 0 0 0; /* #000000 纯黑（lumen 背景） */
+    --c-ink-900: 12 12 14; /* #0c0c0e 近黑卡片底 */
+    --c-ink-800: 18 18 22; /* #121216 卡片/面板底 */
+    --c-ink-700: 32 34 38; /* #202226 边框基线 */
+    --c-ink-600: 60 64 70; /* 滚动条/弱分隔 */
+    --c-ink-500: 90 96 104;
+    --c-paper: 255 255 255; /* #ffffff 纯白（lumen 前景） */
+    --c-paper-dim: 175 221 255; /* #AFDDFF 淡蓝（lumen 强调/次要文字） */
+    --c-paper-faint: 120 130 140; /* 弱灰 */
+    --c-hairline: 255 255 255;
+    --accent: 175 221 255; /* #AFDDFF lumen 招牌淡蓝 */
+    --accent-soft: 175 221 255;
+    --bg-grad: radial-gradient(44% 40% at 50% -8%, rgba(175, 221, 255, 0.05) 0%, rgba(175, 221, 255, 0) 62%);
+    --noise-op: 0.025;
+  }
+
+  :root.light {
+    /* floria :root（浅色）原值：#fafaf9 / #1c1917 / #e7e5e4 */
+    --c-void: 250 250 249; /* #fafaf9 stone-50 */
+    --c-ink-900: 255 255 255;
+    --c-ink-800: 245 245 244; /* #f5f5f4 stone-100（floria --muted） */
+    --c-ink-700: 231 229 228; /* #e7e5e4 stone-200（floria --border） */
+    --c-ink-600: 214 211 209; /* #d6d3d1 stone-300 */
+    --c-ink-500: 168 162 158;
+    --c-paper: 28 25 23; /* #1c1917 stone-900（floria --foreground） */
+    --c-paper-dim: 120 113 108; /* #78716c stone-500（floria --muted-foreground） */
+    --c-paper-faint: 168 162 158;
+    --c-hairline: 0 0 0;
+    --accent: 6 95 70;
+    --accent-soft: 5 150 105;
+    --bg-grad: radial-gradient(44% 40% at 50% -8%, rgba(0, 0, 0, 0.035) 0%, rgba(0, 0, 0, 0) 62%);
+    --noise-op: 0.02;
+  }
+
+  html,
+  body,
+  #app {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background-color: rgb(var(--c-void));
+    color: rgb(var(--c-paper));
+    font-family: "Inter", "PingFang SC", system-ui, sans-serif;
+    font-weight: 400;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    transition: background-color 0.5s cubic-bezier(0.32, 0.72, 0, 1),
+      color 0.5s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  /* 固定顶部微光背景 */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    background-image: var(--bg-grad);
+    pointer-events: none;
+    transition: background-image 0.5s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  /* 固定噪点 overlay */
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    opacity: var(--noise-op);
+    pointer-events: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgb(var(--c-ink-600));
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer components {
+  /* ---- floria 卡片（原版类组合）----
+     rounded-3xl bg-zinc-900/30 border-white/5
+     hover:border-white/10 hover:bg-zinc-900/50
+     （backdrop-blur 去掉：多卡片叠加时合成开销大，切 tab 会卡） */
+  .bezel-shell {
+    @apply rounded-3xl overflow-hidden border;
+    background: rgba(24, 24, 27, 0.32); /* 更透明，让背景网格/节点透出来 */
+    border-color: rgba(255, 255, 255, 0.08);
+    transition-property: background-color, border-color, transform, box-shadow;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+    transition-duration: 0.45s;
+  }
+  .bezel-shell:hover {
+    background: rgba(24, 24, 27, 0.42);
+    border-color: rgba(255, 255, 255, 0.14);
+    transform: scale(1.01);
+    box-shadow: 0 24px 60px -28px rgba(0, 0, 0, 0.8);
+  }
+  :root.light .bezel-shell {
+    background: rgba(255, 255, 255, 0.75);
+    border-color: rgba(0, 0, 0, 0.06);
+  }
+  :root.light .bezel-shell:hover {
+    background: rgba(255, 255, 255, 0.95);
+    border-color: rgba(0, 0, 0, 0.12);
+  }
+  .bezel-core {
+    @apply rounded-3xl bg-transparent;
+  }
+
+  /* ---- floria 主按钮（原版）----
+     bg-white text-black hover:bg-white/90 rounded-full font-medium tracking-tight
+     （暗色下 bg-foreground=#fafaf9 text-background=#0c0a09，即白底黑字）*/
+  .btn-solid {
+    @apply inline-flex items-center justify-center gap-2 rounded-full font-medium tracking-tight;
+    background-color: rgb(var(--c-paper));
+    color: rgb(var(--c-void));
+    transition: background-color 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+      transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .btn-solid:hover {
+    background-color: rgb(var(--c-paper) / 0.9); /* hover:bg-white/90 */
+  }
+  .btn-solid:active {
+    transform: scale(0.96); /* floria JS whileTap scale 0.96 */
+  }
+  .btn-solid:disabled {
+    @apply opacity-50 pointer-events-none; /* disabled:opacity-50 */
+  }
+
+  /* ---- floria 次按钮（原版）----
+     bg-transparent text-white hover:bg-white/10 rounded-full */
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-full font-medium tracking-tight;
+    background-color: transparent;
+    color: rgb(var(--c-paper));
+    transition: background-color 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+      transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .btn-ghost:hover {
+    background-color: rgb(255 255 255 / 0.1); /* hover:bg-white/10 */
+  }
+  :root.light .btn-ghost:hover {
+    background-color: rgb(0 0 0 / 0.06);
+  }
+  .btn-ghost:active {
+    transform: scale(0.96);
+  }
+  .btn-ghost:disabled {
+    @apply opacity-50 pointer-events-none;
+  }
+
+  /* ---- floria 徽章（原版）----
+     rounded-full border-white/20 bg-white/10 text-xs font-semibold
+     tracking-widest uppercase backdrop-blur-sm */
+  .eyebrow {
+    @apply inline-flex items-center rounded-full border px-3 py-1 text-[10px] font-semibold uppercase tracking-widest backdrop-blur-sm;
+    border-color: rgba(255, 255, 255, 0.2);
+    background: rgba(255, 255, 255, 0.1);
+    color: rgb(var(--c-paper));
+  }
+  :root.light .eyebrow {
+    border-color: rgba(0, 0, 0, 0.15);
+    background: rgba(0, 0, 0, 0.05);
+  }
+
+  /* ---- floria 输入框（原版）----
+     bg-black/20 backdrop-blur-md border-white/20 rounded-full
+     focus:ring-2 focus:ring-white focus:border-transparent */
+  .input-floria {
+    @apply w-full rounded-full border px-5 text-[13px] outline-none transition-all backdrop-blur-md;
+    background: rgba(0, 0, 0, 0.2);
+    border-color: rgba(255, 255, 255, 0.2);
+    color: rgb(var(--c-paper));
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+  .input-floria::placeholder {
+    color: rgb(var(--c-paper) / 0.7); /* placeholder:text-white/70 */
+  }
+  .input-floria:focus {
+    outline: none;
+    box-shadow: 0 0 0 2px rgb(var(--c-paper)); /* focus:ring-2 focus:ring-white */
+    border-color: transparent; /* focus:border-transparent */
+  }
+  :root.light .input-floria {
+    background: rgba(0, 0, 0, 0.03);
+    border-color: rgba(0, 0, 0, 0.18);
+  }
+  :root.light .input-floria:focus {
+    box-shadow: 0 0 0 2px rgb(var(--c-paper));
+  }
+
+  /* 全圆角 pill 基类 */
+  .pill {
+    @apply rounded-full px-6 py-3 font-medium tracking-tight;
+  }
+
+  /* floria 斜体点缀（H1 原版模式）：
+     <span class="text-white/70 italic font-normal">Architecture.</span> */
+  .display {
+    @apply italic font-normal;
+    color: rgb(var(--c-paper) / 0.7);
+  }
+
+  /* 超细 hairline 分隔 */
+  .hairline {
+    @apply border-0 border-t;
+    border-color: rgba(255, 255, 255, 0.1); /* floria border-white/10 */
+  }
+  :root.light .hairline {
+    border-color: rgba(0, 0, 0, 0.08);
+  }
+
+  .icon {
+    @apply shrink-0;
+  }
+
+  /* 图标 hover 微交互（floria JS 原版：whileHover scale 1.15 + rotate -92°） */
+  .icon-spin {
+    transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .group:hover .icon-spin {
+    transform: scale(1.15) rotate(-92deg);
+  }
+
+  /* floria 链接箭头圆钮（原版）：
+     p-2 bg-muted rounded-full group-hover:bg-accent
+     group-hover:-translate-y-1 group-hover:translate-x-1 transition-all */
+  .link-orb {
+    @apply p-2 rounded-full transition-all duration-300;
+    background: rgb(var(--c-ink-800));
+  }
+  .group:hover .link-orb {
+    background: rgb(var(--accent));
+    transform: translate(4px, -4px);
+  }
+
+  /* floria 背景光晕（原版）：bg-accent/5 blur-[120px] w-[40vw] h-[40vw] rounded-full */
+  .bg-glow {
+    @apply absolute rounded-full pointer-events-none;
+    background: rgb(var(--accent) / 0.05);
+    filter: blur(120px);
+  }
+
+  /* 滚动入场基类（v-reveal 指令驱动内联样式，这里提供回退） */
+  .reveal-init {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+
+  /* 版本列表选中态（主题感知：暗色白雾、浅色深色描边） */
+  .version-selected {
+    background: rgb(255 255 255 / 0.1);
+    border-color: rgb(255 255 255 / 0.2);
+  }
+  .version-idle {
+    border-color: transparent;
+  }
+  .version-idle:hover {
+    background: rgb(255 255 255 / 0.05);
+    border-color: rgb(255 255 255 / 0.1);
+  }
+  :root.light .version-selected {
+    background: rgb(0 0 0 / 0.06);
+    border-color: rgb(0 0 0 / 0.15);
+  }
+  :root.light .version-idle:hover {
+    background: rgb(0 0 0 / 0.03);
+    border-color: rgb(0 0 0 / 0.08);
+  }
+
+  /* 顶栏当前版本徽章（主题感知） */
+  .tag-pill {
+    color: rgb(var(--c-paper));
+    border-color: rgb(255 255 255 / 0.2);
+    background: rgb(255 255 255 / 0.1);
+  }
+  :root.light .tag-pill {
+    border-color: rgb(0 0 0 / 0.15);
+    background: rgb(0 0 0 / 0.05);
+  }
+
+  /* 进度条当前步骤（主题感知） */
+  .step-active {
+    background: rgb(255 255 255 / 0.1);
+    color: rgb(var(--c-paper));
+    border-color: rgb(255 255 255 / 0.2);
+  }
+  .step-done {
+    background: rgb(var(--accent-soft) / 0.15);
+    color: rgb(var(--accent-soft));
+  }
+  .step-idle {
+    background: rgb(255 255 255 / 0.04);
+    color: rgb(var(--c-paper-faint));
+  }
+  .step-num-active {
+    background: rgb(255 255 255 / 0.15);
+  }
+  :root.light .step-active {
+    background: rgb(0 0 0 / 0.06);
+    border-color: rgb(0 0 0 / 0.15);
+  }
+  :root.light .step-idle {
+    background: rgb(0 0 0 / 0.03);
+  }
+  :root.light .step-num-active {
+    background: rgb(0 0 0 / 0.12);
+  }
+
+  /* 复选框未选中描边（主题感知） */
+  .check-idle {
+    border-color: rgb(255 255 255 / 0.2);
+  }
+  .check-idle:hover {
+    border-color: rgb(255 255 255 / 0.4);
+  }
+  :root.light .check-idle {
+    border-color: rgb(0 0 0 / 0.18);
+  }
+  :root.light .check-idle:hover {
+    border-color: rgb(0 0 0 / 0.35);
+  }
+
+  /* 无边框窗口拖拽区（-webkit-app-region 必须单独作用，不可与 transform 共存） */
+  .app-drag {
+    -webkit-app-region: drag;
+  }
+  .app-no-drag {
+    -webkit-app-region: no-drag;
+  }
+}
+
+/* ============================================================
+   LUMEN 黑色主题视觉体系（视频背景 + 网格/节点/连线装饰）
+   配色：纯黑底 #000 + 淡蓝强调 #AFDDFF（rgb(var(--accent))）
+   字体：Manrope（font-ui）
+   ============================================================ */
+
+/* ---- LUMEN 关键帧 ---- */
+@keyframes lum-fade-up {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes lum-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes lum-slide-left {
+  from { opacity: 0; transform: translateX(-20px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes lum-slide-right {
+  from { opacity: 0; transform: translateX(20px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes lum-scale-in {
+  from { opacity: 0; transform: scale(0.85); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes lum-grid-v {
+  from { opacity: 0; transform: scaleY(0); }
+  to { opacity: 1; transform: scaleY(1); }
+}
+@keyframes lum-grid-h {
+  from { opacity: 0; transform: scaleX(0); }
+  to { opacity: 1; transform: scaleX(1); }
+}
+@keyframes lum-draw-line {
+  from { opacity: 0; stroke-dashoffset: 100; }
+  to { opacity: 1; stroke-dashoffset: 0; }
+}
+
+/* ---- LUMEN 动画工具类 ---- */
+.anim-fade-up { opacity: 0; animation: lum-fade-up 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.anim-fade-in { opacity: 0; animation: lum-fade-in 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.anim-slide-left { opacity: 0; animation: lum-slide-left 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.anim-slide-right { opacity: 0; animation: lum-slide-right 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.anim-scale-in { opacity: 0; animation: lum-scale-in 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.anim-grid-v { opacity: 0; transform-origin: top; animation: lum-grid-v 1.2s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.anim-grid-h { opacity: 0; transform-origin: left; animation: lum-grid-h 1.2s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.anim-draw-line { stroke-dasharray: 100; stroke-dashoffset: 100; animation: lum-draw-line 1s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
+/* ---- LUMEN 全局背景舞台（fixed，置于内容之下）---- */
+.lumen-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  overflow: hidden;
+  pointer-events: none;
+  background: #000;
+}
+.lumen-stage video {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+  opacity: 0.42;
+}
+/* 暗化遮罩：保证上方卡片/文字可读（lumen 用纯黑叠加） */
+.lumen-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(60% 50% at 50% 0%, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0.72) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0.35) 45%, rgba(0, 0, 0, 0.7) 100%);
+}
+/* 网格线（lumen bg-white/[0.04]） */
+.lumen-grid-v {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  width: 1px;
+  background: rgba(175, 221, 255, 0.05);
+}
+.lumen-grid-h {
+  position: absolute;
+  left: 0;
+  height: 1px;
+  width: 100%;
+  background: rgba(175, 221, 255, 0.05);
+}
+/* 节点方块 + 十字标记（lumen border-white/80，参考图 100×100px 白边框） */
+.lumen-node {
+  position: absolute;
+  height: 100px;
+  width: 100px;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+}
+.lumen-node-mark::before,
+.lumen-node-mark::after {
+  content: "";
+  position: absolute;
+  background: rgba(255, 255, 255, 0.7);
+}
+.lumen-node-mark::before { height: 1px; width: 10px; transform: translate(-50%, -50%); }
+.lumen-node-mark::after { height: 10px; width: 1px; transform: translate(-50%, -50%); }
+/* 节点标签（lumen font-ui text-white/50，参考图小字标题+描述） */
+.lumen-node-label {
+  opacity: 0;
+  animation: lum-fade-in 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.lumen-node-label .t {
+  font-family: "Manrope", Arial, sans-serif;
+  font-size: 11px;
+  line-height: 13px;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.5);
+  white-space: nowrap;
+}
+.lumen-node-label .d {
+  margin-top: 3px;
+  font-family: "Manrope", Arial, sans-serif;
+  font-size: 10px;
+  line-height: 13px;
+  max-width: 160px;
+  color: rgba(255, 255, 255, 0.35);
+}
+/* 底部小卡片（lumen 同款：标签 + 描述） */
+.lumen-stage-footer {
+  max-width: 280px;
+  opacity: 0;
+  animation: lum-slide-left 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.lumen-stage-footer .tag {
+  display: inline-block;
+  padding: 3px 6px;
+  font-family: "Manrope", Arial, sans-serif;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: rgb(0, 0, 0);
+  background: rgba(255, 255, 255, 0.85);
+  margin-bottom: 8px;
+}
+.lumen-stage-footer .desc {
+  font-family: "Manrope", Arial, sans-serif;
+  font-size: 11px;
+  line-height: 15px;
+  color: rgba(255, 255, 255, 0.45);
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(6px);
+}
+/* 连线（lumen stroke rgba(255,255,255,0.25)） */
+.lumen-connector {
+  stroke: rgba(175, 221, 255, 0.25);
+  stroke-width: 1;
+}
+
+/* LUMEN 字体工具类 */
+.font-display {
+  font-family: "Manrope", "Graphik LCG", Arial, sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.font-ui {
+  font-family: "Manrope", Arial, sans-serif;
+}
+
+/* 主题切换按钮（lumen 风：蓝底黑字 pill） */
+.btn-accent {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 9999px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  background: rgb(var(--accent));
+  color: #000;
+  transition: background-color 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.btn-accent:hover { background: #c8e8ff; }
+.btn-accent:active { transform: scale(0.96); }
+.btn-accent:disabled { opacity: 0.5; pointer-events: none; }
+
+/* 浅色主题下背景舞台收起（仅黑色主题显示视频网格） */
+:root.light .lumen-stage { display: none; }

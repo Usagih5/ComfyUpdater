@@ -1,0 +1,199 @@
+<script setup lang="ts">
+import { ref, watch, nextTick } from "vue";
+import { store } from "../store";
+import { Trash2, Terminal } from "lucide-vue-next";
+
+const scroller = ref<HTMLElement | null>(null);
+
+watch(
+  () => store.logs.length,
+  async () => {
+    await nextTick();
+    if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight;
+  }
+);
+
+function color(level: string): string {
+  if (level === "error") return "text-bad";
+  if (level === "warn") return "text-warn";
+  return "text-paper-dim";
+}
+</script>
+
+<template>
+  <div class="lumen-log h-full w-full anim-fade-in">
+    <!-- 外部标签（参考 lumen 卡片左上角 badge） -->
+    <div class="lumen-log-eyebrow">
+      <Terminal :stroke-width="1.5" class="w-3 h-3" />
+      <span>OPERATION_LOG</span>
+    </div>
+
+    <div class="lumen-log-body relative h-full w-full">
+      <!-- lumen 多边形描边边框：上边完整，下边左下角切角 -->
+      <svg
+        class="pointer-events-none absolute inset-0 h-full w-full"
+        viewBox="0 0 280 168"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <polygon
+          points="0.5,0.5 279.5,0.5 279.5,167.5 30,167.5 0.5,137.5"
+          fill="none"
+          stroke="rgba(175,221,255,0.7)"
+          stroke-width="2"
+          vector-effect="non-scaling-stroke"
+        />
+      </svg>
+
+      <!-- 头部：标题与清空按钮两端对齐 -->
+      <div class="lumen-log-header">
+        <span class="lumen-log-title">运行日志</span>
+        <button
+          @click="store.clearLogs()"
+          class="lumen-log-clear"
+          title="清空日志"
+        >
+          <Trash2 :stroke-width="1.5" class="w-3.5 h-3.5" />
+          <span>清空</span>
+        </button>
+      </div>
+
+      <!-- 日志内容 -->
+      <div ref="scroller" class="lumen-log-scroll">
+        <p v-if="store.logs.length === 0" class="text-paper-faint/50 italic">
+          等待操作...
+        </p>
+        <div
+          v-for="(l, i) in store.logs"
+          :key="i"
+          class="lumen-log-row animate-fade-in"
+        >
+          <span class="lumen-log-time">{{ l.time }}</span>
+          <span :class="[color(l.level), 'lumen-log-text']">{{ l.text }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.lumen-log {
+  display: flex;
+  flex-direction: column;
+  padding-top: 20px;
+}
+
+/* 外部标签 */
+.lumen-log-eyebrow {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgb(175 221 255);
+  color: #000;
+  padding: 4px 8px;
+  margin-bottom: -1px;
+  margin-left: 2px;
+  font-family: "Manrope", Arial, sans-serif;
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  font-weight: 700;
+  z-index: 2;
+}
+
+/* 主容器 */
+.lumen-log-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  padding: 18px;
+}
+.lumen-log-body svg {
+  inset: 0;
+  z-index: 0;
+}
+
+/* 头部 */
+.lumen-log-header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.lumen-log-title {
+  margin-left: 2px;
+  font-family: "Manrope", Arial, sans-serif;
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.45);
+  text-transform: uppercase;
+}
+
+/* 清空按钮 */
+.lumen-log-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 9999px;
+  font-family: "Manrope", Arial, sans-serif;
+  font-size: 11px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.04);
+  transition: color 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.lumen-log-clear:hover {
+  color: #ff6b6b;
+  background: rgba(255, 107, 107, 0.08);
+}
+
+/* 日志滚动区 */
+.lumen-log-scroll {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.lumen-log-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.lumen-log-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.lumen-log-scroll::-webkit-scrollbar-thumb {
+  background: rgba(175, 221, 255, 0.2);
+  border-radius: 3px;
+}
+
+.lumen-log-row {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  gap: 10px;
+  padding: 1px 0;
+}
+.lumen-log-time {
+  color: rgba(255, 255, 255, 0.35);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lumen-log-text {
+  color: rgba(255, 255, 255, 0.7);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+</style>

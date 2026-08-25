@@ -1,0 +1,302 @@
+<script setup lang="ts">
+import { onMounted } from "vue";
+import { store } from "./store";
+import { invoke } from "./composables/useApi";
+import StatusBar from "./components/StatusBar.vue";
+import Dashboard from "./pages/Dashboard.vue";
+import Versions from "./pages/Versions.vue";
+import Backups from "./pages/Backups.vue";
+import Settings from "./pages/Settings.vue";
+import Help from "./pages/Help.vue";
+import {
+  LayoutGrid,
+  GitBranch,
+  Archive,
+  Settings as Cog,
+  BookOpen,
+  Moon,
+  Sun,
+  Minus,
+  X,
+  Maximize,
+  Minimize2,
+} from "lucide-vue-next";
+
+const nav = [
+  { id: "dashboard", label: "概览", icon: LayoutGrid },
+  { id: "versions", label: "版本", icon: GitBranch },
+  { id: "backups", label: "备份", icon: Archive },
+  { id: "settings", label: "设置", icon: Cog },
+  { id: "help", label: "说明", icon: BookOpen },
+] as const;
+
+// LUMEN 背景舞台数据（仅在概览页显示，节点/标签对齐 Dashboard 实际内容）
+const verticalLines = ['12.6%', '37.5%', '61.9%', '86.2%'];
+const horizontalLines = ['32.7%', '71.4%'];
+
+const nodes = [
+  {
+    square: 'top-[44%] left-[8%]',
+    label: 'top-[38%] left-[2%]',
+    labelClass: 'anim-slide-left',
+    squareDelay: 1800,
+    labelDelay: 1400,
+    title: '[ VERSION_NODE ]',
+    description: '当前版本与提交哈希监控',
+  },
+];
+const stageFooters = [
+  {
+    tag: 'COMFYUPDATER — PORTABLE GUARD',
+    text: '针对官方便携版 ComfyUI 的图形化管理器：探测环境、切换版本、整目录备份与一键还原。',
+    style: 'bottom-[12%] right-[6%]',
+    delay: 2400,
+  },
+];
+// LUMEN 同款折线连线：先水平/垂直，再斜向连接标签与方块
+const connectors = [
+  { delay: 1500, points: [
+    { x: '6%', y: '42%' }, { x: '12%', y: '42%' }, { x: '12%', y: '48%' }
+  ]},
+];
+
+async function winControl(action: "minimize" | "maximize" | "close") {
+  await invoke("windowControl", action);
+}
+
+// 最大化/还原切换：以主进程返回的真实窗口状态为准
+async function toggleMaximize() {
+  try {
+    const nowMaximized = (await invoke("windowControl", "maximize")) as unknown as boolean;
+    store.isMaximized = !!nowMaximized;
+  } catch {
+    /* 忽略 */
+  }
+}
+
+onMounted(async () => {
+  try {
+    const s = await invoke("getSettings");
+    if (s) store.settings = s;
+  } catch {
+    /* 忽略 */
+  }
+  await refresh();
+});
+
+async function refresh() {
+  try {
+    // 并行请求（主进程有探测缓存+并发去重，不会重复跑探测）
+    const [status, detect, backups, systemInfo] = await Promise.all([
+      invoke("getStatus"),
+      invoke("detect"),
+      invoke("listBackups"),
+      invoke("getSystemInfo"),
+    ]);
+    store.status = status;
+    store.detect = detect;
+    store.backups = backups;
+    store.systemInfo = systemInfo;
+  } catch (e: any) {
+    store.pushLog({ time: "", level: "error", text: `初始化失败: ${e?.message || e}` });
+  }
+}
+</script>
+
+<template>
+  <!-- LUMEN 黑色主题背景舞台：视频 + 网格 + 节点 + 连线（fixed 置于内容之下） -->
+  <div class="lumen-stage" aria-hidden="true">
+    <video
+      src="/lumen-bg.mp4"
+      autoplay
+      muted
+      loop
+      playsinline
+      class="anim-fade-in"
+    />
+    <!-- 网格线 -->
+    <div
+      v-for="(p, i) in verticalLines"
+      :key="'v' + p"
+      class="lumen-grid-v"
+      :style="{ left: p, animationDelay: `${600 + i * 100}ms` }"
+    />
+    <div
+      v-for="(p, i) in horizontalLines"
+      :key="'h' + p"
+      class="lumen-grid-h"
+      :style="{ top: p, animationDelay: `${800 + i * 150}ms` }"
+    />
+    <!-- 网格交点十字标记 -->
+    <template v-for="(top, hi) in horizontalLines" :key="'c' + top">
+      <div
+        v-for="(left, vi) in verticalLines"
+        :key="top + left"
+        class="lumen-node-mark anim-scale-in"
+        :style="{ top, left, animationDelay: `${1000 + (hi * verticalLines.length + vi) * 80}ms` }"
+      />
+    </template>
+    <!-- 连线（LUMEN 同款折线：polyline） -->
+    <svg
+      v-for="(c, i) in connectors"
+      :key="`conn-${i}`"
+      class="absolute inset-0 h-full w-full anim-fade-in"
+      :style="{ animationDelay: `${c.delay}ms` }"
+      viewBox="0 0 100 100"
+      preserveAspectRatio="none"
+    >
+      <polyline
+        :points="c.points.map(p => `${p.x},${p.y}`).join(' ')"
+        class="lumen-connector anim-draw-line"
+        vector-effect="non-scaling-stroke"
+        fill="none"
+      />
+    </svg>
+    <!-- 节点方块 + 标签（仅桌面端 + 仅在概览页显示，贴合 Dashboard 实际内容） -->
+    <div v-if="store.currentPage === 'dashboard'" class="hidden md:block">
+      <div
+        v-for="node in nodes"
+        :key="node.title"
+        class="lumen-node anim-scale-in"
+        :class="node.square"
+        :style="{ animationDelay: `${node.squareDelay}ms` }"
+      />
+      <div
+        v-for="node in nodes"
+        :key="'l' + node.title"
+        class="lumen-node-label absolute"
+        :class="[node.label, node.labelClass]"
+        :style="{ animationDelay: `${node.labelDelay}ms` }"
+      >
+        <span class="t">{{ node.title }}</span>
+        <p class="d">{{ node.description }}</p>
+      </div>
+
+      <!-- 底部信息小卡片（lumen 同款） -->
+      <div
+        v-for="f in stageFooters"
+        :key="f.tag"
+        class="lumen-stage-footer absolute"
+        :class="f.style"
+        :style="{ animationDelay: `${f.delay}ms` }"
+      >
+        <div class="tag">{{ f.tag }}</div>
+        <p class="desc">{{ f.text }}</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="relative z-10 h-full flex flex-col">
+    <!-- floria 式顶栏：max-w-7xl flex justify-between rounded-full px-2 py-2 -->
+    <!-- app-drag：无边框窗口拖拽区；内部交互元素 app-no-drag 恢复点击 -->
+    <header class="sticky top-0 z-30 px-4 pt-3 app-drag">
+      <div
+        class="animate-fade-up mx-auto max-w-6xl px-2 py-2 flex items-center justify-between gap-3"
+      >
+        <!-- Logo（floria 原版）：w-10 h-10 rounded-full bg-white text-black -->
+        <div class="flex items-center gap-3 pl-1 pr-3 shrink-0 app-no-drag cursor-pointer">
+          <div
+            class="w-10 h-10 rounded-full bg-paper text-void flex items-center justify-center"
+          >
+            <span class="text-[15px] font-semibold tracking-tight">C</span>
+          </div>
+          <div class="hidden sm:block leading-tight">
+            <div class="text-paper font-medium text-[14px] tracking-tight">ComfyUpdater</div>
+            <div class="text-paper-faint text-[9px] uppercase tracking-[0.22em]">portable guard</div>
+          </div>
+        </div>
+
+        <!-- 导航：选中态用白底黑字药丸（floria 主按钮同款，一眼可辨） -->
+        <nav class="hidden md:flex items-center gap-1.5 flex-1 justify-center app-no-drag">
+          <button
+            v-for="item in nav"
+            :key="item.id"
+            @click="store.currentPage = item.id as any"
+            class="group flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium transition-all duration-300 cursor-pointer"
+            :class="
+              store.currentPage === item.id
+                ? 'bg-paper text-void shadow-[0_2px_12px_-2px_rgba(0,0,0,0.3)]'
+                : 'text-paper-dim hover:text-paper hover:bg-white/10'
+            "
+          >
+            <component
+              :is="item.icon"
+              :stroke-width="1.75"
+              class="w-4 h-4"
+            />
+            {{ item.label }}
+          </button>
+        </nav>
+
+        <!-- 右侧控制 -->
+        <div class="flex items-center gap-0.5 pr-1 shrink-0 app-no-drag">
+          <button
+            @click="store.toggleTheme()"
+            class="w-9 h-9 rounded-full flex items-center justify-center text-paper-dim hover:bg-white/10 hover:text-paper transition-colors duration-200 active:scale-95 cursor-pointer"
+            :title="store.theme === 'dark' ? '切换到浅色' : '切换到深色'"
+          >
+            <Moon v-if="store.theme === 'dark'" :stroke-width="1.5" class="w-4 h-4" />
+            <Sun v-else :stroke-width="1.5" class="w-4 h-4" />
+          </button>
+          <button
+            @click="winControl('minimize')"
+            class="w-9 h-9 rounded-full flex items-center justify-center text-paper-dim hover:bg-white/10 hover:text-paper transition-colors duration-200 active:scale-95 cursor-pointer"
+            title="最小化"
+          >
+            <Minus :stroke-width="1.5" class="w-4 h-4" />
+          </button>
+          <button
+            @click="toggleMaximize()"
+            class="w-9 h-9 rounded-full flex items-center justify-center text-paper-dim hover:bg-white/10 hover:text-paper transition-colors duration-200 active:scale-95 cursor-pointer"
+            :title="store.isMaximized ? '向下还原' : '最大化'"
+          >
+            <Minimize2 v-if="store.isMaximized" :stroke-width="1.5" class="w-4 h-4" />
+            <Maximize v-else :stroke-width="1.5" class="w-4 h-4" />
+          </button>
+          <button
+            @click="winControl('close')"
+            class="w-9 h-9 rounded-full flex items-center justify-center text-paper-dim hover:bg-bad/20 hover:text-bad transition-colors duration-200 active:scale-95 cursor-pointer"
+            title="关闭"
+          >
+            <X :stroke-width="1.5" class="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- StatusBar（细线，非粘性大栏） -->
+    <StatusBar />
+
+    <!-- 内容区：KeepAlive 缓存页面 + out-in 衔接过渡（快速点击不卡顿、切换有滑入感） -->
+    <main class="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 pb-10">
+      <KeepAlive>
+        <Transition name="page" mode="out-in">
+          <Dashboard v-if="store.currentPage === 'dashboard'" :refresh="refresh" />
+          <Versions v-else-if="store.currentPage === 'versions'" :key="'versions'" :refresh="refresh" />
+          <Backups v-else-if="store.currentPage === 'backups'" :refresh="refresh" />
+          <Settings v-else-if="store.currentPage === 'settings'" :refresh="refresh" />
+          <Help v-else-if="store.currentPage === 'help'" />
+        </Transition>
+      </KeepAlive>
+    </main>
+  </div>
+</template>
+
+<style scoped>
+/* 页面切换衔接动画（快速利落；out-in 保证不叠加） */
+.page-enter-active {
+  transition: opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.page-leave-active {
+  transition: opacity 0.08s ease;
+}
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(10px);
+}
+.page-leave-to {
+  opacity: 0;
+}
+</style>
+

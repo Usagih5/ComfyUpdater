@@ -1,0 +1,91 @@
+import { spawn, SpawnOptions, ChildProcess, execFile } from "child_process";
+import { AppSettings } from "../../shared/types.js";
+
+export type LogFn = (level: "info" | "warn" | "error", text: string) => void;
+
+// 异步执行并捕获输出（替代 execFileSync，避免阻塞主进程事件循环）
+export function execFileAsync(
+  cmd: string,
+  args: string[],
+  options: SpawnOptions & { timeout?: number }
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile(
+      cmd,
+      args,
+      { timeout: 20000, windowsHide: true, ...options },
+      (err, stdout, stderr) => {
+        resolve({
+          code: err ? 1 : 0,
+          stdout: String(stdout || ""),
+          stderr: String(stderr || ""),
+        });
+      }
+    );
+  });
+}
+
+// 构建带代理注入的环境变量
+export function buildEnv(settings: AppSettings, cwd?: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  if (settings.proxyHost && settings.proxyPort) {
+    const proxy = `http://${settings.proxyHost}:${settings.proxyPort}`;
+    env.HTTP_PROXY = proxy;
+    env.HTTPS_PROXY = proxy;
+    env.http_proxy = proxy;
+    env.https_proxy = proxy;
+  }
+  if (cwd) {
+    env.PWD = cwd;
+  }
+  return env;
+}
+
+// 流式执行命令，逐行回调日志
+export function runStream(
+  cmd: string,
+  args: string[],
+  options: SpawnOptions,
+  onLog: LogFn,
+  onExit?: (code: number | null) => void
+): ChildProcess {
+  const child = spawn(cmd, args, { ...options, env: options.env || process.env });
+
+  const handle = (data: Buffer) => {
+    const text = data.toString().replace(/\r?\n$/, "");
+    if (text) onLog("info", text);
+  };
+  child.stdout?.on("data", handle);
+  child.stderr?.on("data", (data: Buffer) => {
+    const text = data.toString().replace(/\r?\n$/, "");
+    if (text) onLog("error", text);
+  });
+
+  child.on("error", (err) => onLog("error", `进程错误: ${err.message}`));
+  child.on("close", (code) => {
+    if (code !== 0) onLog("error", `命令退出码: ${code}`);
+    onExit?.(code);
+  });
+
+  return child;
+}
+
+// 等待命令结束，返回退出码
+export function runAsync(
+  cmd: string,
+  args: string[],
+  options: SpawnOptions,
+  onLog?: LogFn
+): Promise<number> {
+  return new Promise((resolve) => {
+    const child = runStream(
+      cmd,
+      args,
+      options,
+      onLog ||
+        (() => {}),
+      (code) => resolve(code ?? -1)
+    );
+    void child;
+  });
+}

@@ -1,0 +1,48 @@
+import { contextBridge, ipcRenderer, IpcRendererEvent } from "electron";
+
+const api = {
+  setSettings: (s: any) => ipcRenderer.invoke("setSettings", s),
+  getSettings: () => ipcRenderer.invoke("getSettings"),
+  detect: () => ipcRenderer.invoke("detect"),
+  getStatus: () => ipcRenderer.invoke("getStatus"),
+  getSystemInfo: () => ipcRenderer.invoke("getSystemInfo"),
+  getVersions: (doFetch: boolean) => ipcRenderer.invoke("getVersions", doFetch),
+  update: (opts: any) => ipcRenderer.invoke("update", opts),
+  restoreBackup: (backupId: string) => ipcRenderer.invoke("restoreBackup", backupId),
+  deleteBackup: (backupId: string) => ipcRenderer.invoke("deleteBackup", backupId),
+  listBackups: () => ipcRenderer.invoke("listBackups"),
+  createManualBackup: () => ipcRenderer.invoke("createManualBackup"),
+  launch: (mode: "gpu" | "cpu") => ipcRenderer.invoke("launch", mode),
+  windowControl: (action: "minimize" | "maximize" | "close") =>
+    ipcRenderer.invoke("windowControl", action),
+  applyWindowSize: (w: number, h: number) => ipcRenderer.invoke("applyWindowSize", w, h),
+  searchComfyUIPaths: () => ipcRenderer.invoke("searchComfyUIPaths"),
+  initGitRepo: () => ipcRenderer.invoke("initGitRepo"),
+  cancelBackup: () => ipcRenderer.invoke("cancelBackup"),
+
+  // 流式日志订阅
+  subscribeLogs: (channelId: string, cb: (level: string, text: string) => void) => {
+    const listener = (_e: IpcRendererEvent, payload: { level: string; text: string }) => {
+      cb(payload.level, payload.text);
+    };
+    ipcRenderer.on(`log:${channelId}`, listener);
+    ipcRenderer.send("subscribeLogs", channelId);
+    return () => {
+      ipcRenderer.send("unsubscribeLogs", channelId);
+      ipcRenderer.removeListener(`log:${channelId}`, listener);
+    };
+  },
+
+  // 版本大小异步补齐
+  onVersionSize: (cb: (tag: string, bytes: number) => void) => {
+    const listener = (_e: IpcRendererEvent, payload: { tag: string; bytes: number }) => {
+      cb(payload.tag, payload.bytes);
+    };
+    ipcRenderer.on("versionSize", listener);
+    return () => ipcRenderer.removeListener("versionSize", listener);
+  },
+};
+
+contextBridge.exposeInMainWorld("api", api);
+
+export type ComfyApi = typeof api;
