@@ -33,6 +33,11 @@ export const store = reactive({
   busy: false,
   isMaximized: false,
 
+  // 首屏检测中→数据就绪的淡入控制（reactive 共享给子组件）
+  statusReady: false,
+  backupsReady: false,
+  systemInfoReady: false,
+
   setTheme(t: Theme) {
     this.theme = t;
     try {

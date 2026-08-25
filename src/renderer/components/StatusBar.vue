@@ -16,18 +16,34 @@ function launchGPU() {
       <div class="flex items-center gap-2 shrink-0">
         <span class="text-paper-faint">当前版本</span>
         <span
-          class="tag-pill font-medium px-2.5 py-0.5 rounded-full border backdrop-blur-sm font-mono text-[11px]"
+          class="tag-pill font-medium px-2.5 py-0.5 rounded-full border backdrop-blur-sm font-mono text-[11px] sb-data"
+          :class="{ 'is-ready': store.statusReady }"
           :title="store.status?.currentCommit ? `commit ${store.status.currentCommit.slice(0, 12)}` : ''"
         >
-          {{ store.status?.currentTag || (store.status?.currentCommit ? store.status.currentCommit.slice(0, 7) : "未检测") }}
+          <template v-if="store.status?.currentTag">
+            {{ store.status.currentTag }}
+          </template>
+          <template v-else-if="store.status?.currentCommit">
+            {{ store.status.currentCommit.slice(0, 7) }}
+          </template>
+          <template v-else>
+            <span class="sb-detecting">检测中<span class="sb-dots"><i>.</i><i>.</i><i>.</i></span></span>
+          </template>
         </span>
       </div>
 
       <span class="hidden sm:block w-px h-4 bg-black/10 dark:bg-white/10"></span>
 
-      <div class="flex items-center gap-2 shrink-0">
+      <div class="flex items-center gap-2 shrink-0 sb-data" :class="{ 'is-ready': store.statusReady }">
         <span class="text-paper-faint">torch</span>
-        <span class="text-paper-dim font-mono">{{ store.status?.torchVersion || "—" }}</span>
+        <span class="text-paper-dim font-mono">
+          <template v-if="store.status?.torchVersion">
+            {{ store.status.torchVersion }}
+          </template>
+          <template v-else>
+            <span class="sb-detecting">检测中<span class="sb-dots"><i>.</i><i>.</i><i>.</i></span></span>
+          </template>
+        </span>
       </div>
 
       <span class="hidden sm:block w-px h-4 bg-black/10 dark:bg-white/10"></span>
@@ -49,3 +65,36 @@ function launchGPU() {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 占位（检测中）时元素完全不可见 — 避免「半透明文字」造成的闪烁抖动观感。
+   就绪后由 .is-ready 触发的关键帧动画做一次真正的从 0→1 淡入（更自然）。 */
+.sb-data {
+  opacity: 0;
+  animation: none;
+}
+.sb-data.is-ready {
+  opacity: 1;
+  animation: sbFadeIn 1s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes sbFadeIn {
+  0% { opacity: 0; transform: translateY(2px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+.sb-detecting {
+  font-family: "JetBrains Mono", monospace;
+  color: rgb(var(--c-paper) / 0.55);
+}
+/* 占位点的呼吸改成非常温和的 0.2→0.5 区间，且错开 200ms 起步，避免三个点同步跳 */
+.sb-dots i {
+  display: inline-block;
+  opacity: 0.2;
+  animation: sbDotPulse 3s infinite ease-in-out;
+}
+.sb-dots i:nth-child(2) { animation-delay: 1s; }
+.sb-dots i:nth-child(3) { animation-delay: 2s; }
+@keyframes sbDotPulse {
+  0%, 100% { opacity: 0.2; }
+  50% { opacity: 0.55; }
+}
+</style>

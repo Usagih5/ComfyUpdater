@@ -22,6 +22,28 @@ let detectCache: { at: number; data: DetectResult } | null = null;
 let detectInflight: Promise<DetectResult> | null = null;
 const DETECT_TTL = 15_000; // 15s 内直接复用
 
+// getSystemInfo 的轻量缓存：Dashboard 每 5s 轮询，
+// 2s 内的并发请求直接复用，避免拖慢首屏
+let systemInfoCache: { at: number; data: SystemInfo } | null = null;
+let systemInfoInflight: Promise<SystemInfo> | null = null;
+const SYSTEM_INFO_TTL = 2_000;
+async function systemInfoCached(): Promise<SystemInfo> {
+  const now = Date.now();
+  if (systemInfoCache && now - systemInfoCache.at < SYSTEM_INFO_TTL) return systemInfoCache.data;
+  if (systemInfoInflight) return systemInfoInflight;
+  systemInfoInflight = system.getSystemInfo()
+    .then((data) => {
+      systemInfoCache = { at: Date.now(), data };
+      systemInfoInflight = null;
+      return data;
+    })
+    .catch((err) => {
+      systemInfoInflight = null;
+      throw err;
+    });
+  return systemInfoInflight;
+}
+
 async function detectCached(settings: AppSettings): Promise<DetectResult> {
   const now = Date.now();
   if (detectCache && now - detectCache.at < DETECT_TTL) return detectCache.data;
@@ -91,10 +113,8 @@ export function registerHandlers(): void {
   // 探测（带缓存 + 并发去重）
   ipcMain.handle("detect", (): Promise<DetectResult> => detectCached(currentSettings));
 
-  // 系统硬件信息（CPU/GPU/内存/温度）
-  ipcMain.handle("getSystemInfo", async (): Promise<SystemInfo> => {
-    return system.getSystemInfo();
-  });
+  // 系统硬件信息（CPU/GPU/内存/温度）- 带 2s 短缓存 + 并发去重
+  ipcMain.handle("getSystemInfo", (): Promise<SystemInfo> => systemInfoCached());
 
   // 状态快照（复用探测缓存，不再重复跑 torch/git 探测）
   ipcMain.handle("getStatus", async (): Promise<StatusSnapshot> => {

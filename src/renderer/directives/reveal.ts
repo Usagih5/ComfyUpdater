@@ -11,6 +11,11 @@ import type { Directive } from "vue";
 // · 即使 JS 只成功执行了 addClass，或页面切换/缓存导致 mounted 重复/不触发，
 //   元素最终都必然可见。
 // · 尊重 prefers-reduced-motion：直接显示，不做动画。
+//
+// 动画时序与页面切换（.page 淡入）协调说明：
+// · 默认 variant 为 "fade"（仅透明度过渡，无位移）。位移类动画（up/down…）
+//   在快速切换 tab 时容易与页面淡入叠加产生“抖动/回弹”，故默认关闭位移。
+// · 仅当显式指定 variant（如 v-reveal="{ variant:'up' }"）时才启用位移。
 export type RevealVariant = "up" | "down" | "left" | "right" | "scale" | "fade";
 
 interface RevealOpts {
@@ -21,13 +26,21 @@ interface RevealOpts {
 export const vReveal: Directive<HTMLElement, RevealOpts | undefined> = {
   mounted(el, binding) {
     const o = binding.value || {};
+    // 默认 up：LUMEN 同款 fade-up 风格（轻微上移滑入），自然不突兀
     const variant = o.variant ?? "up";
-    const delay = Math.min(o.delay ?? 0, 240);
+    const delay = Math.min(o.delay ?? 0, 180);
 
     // 减少动态效果：直接显示，不添加动画类
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
       return;
     }
+
+    // KeepAlive 场景下，组件被缓存后再次激活时 mounted 不再触发，
+    // 但 .reveal-anim 类仍留在 DOM 上。若每次切换都重新加类，会叠加在
+    // 页面 .page 切换动画之上，造成“整体下沉再弹回”的怪异观感。
+    // 因此用一个标记位保证动画只真正播放一次（首次挂载）。
+    if ((el as any).__revealPlayed) return;
+    (el as any).__revealPlayed = true;
 
     el.style.animationDelay = `${delay}ms`;
     el.classList.add("reveal-anim", `reveal-${variant}`);

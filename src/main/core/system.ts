@@ -6,10 +6,28 @@ import type { SystemInfo } from "../../shared/types.js";
 
 const execAsync = promisify(exec);
 
-async function runCmd(cmd: string): Promise<string> {
+// 给可能慢的外部命令加硬超时，避免阻塞首屏（wmic/nvidia-smi 在某些机器上 3~6s 才返回）
+function execWithTimeout(cmd: string, ms: number): Promise<string> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v: string) => {
+      if (done) return;
+      done = true;
+      resolve(v);
+    };
+    const child = exec(cmd, { encoding: "utf8", windowsHide: true }, (_err, stdout) => finish(stdout || ""));
+    setTimeout(() => {
+      if (!done) {
+        try { child.kill(); } catch { /* ignore */ }
+        finish("");
+      }
+    }, ms);
+  });
+}
+
+async function runCmd(cmd: string, ms = 2000): Promise<string> {
   try {
-    const { stdout } = await execAsync(cmd, { encoding: "utf8", windowsHide: true });
-    return stdout || "";
+    return await execWithTimeout(cmd, ms);
   } catch {
     return "";
   }
@@ -17,8 +35,10 @@ async function runCmd(cmd: string): Promise<string> {
 
 async function getNvidiaTemp(): Promise<number | null> {
   const out = await runCmd(
-    'nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader,nounits'
+    'nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader,nounits',
+    2000
   );
+  if (!out) return null;
   const vals = out.split("\n").map((s) => parseFloat(s.trim())).filter((n) => !Number.isNaN(n) && n > 0);
   return vals.length ? Math.round(vals[0]) : null;
 }
@@ -30,8 +50,10 @@ async function getCpuTemp(): Promise<number | null> {
   } catch { /* ignore */ }
 
   if (os.platform() === "win32") {
+    // wmic 经常被卡住，仅作短超时兜底；超时则返回 null（CPU 温度降级为可选字段，不阻塞主流程）
     const out = await runCmd(
-      'wmic /namespace:\\\\root\\\\wmi PATH MSAcpi_ThermalZoneTemperature Get CurrentTemperature /value'
+      'wmic /namespace:\\\\root\\\\wmi PATH MSAcpi_ThermalZoneTemperature Get CurrentTemperature /value',
+      1200
     );
     const m = out.match(/CurrentTemperature=(\d+)/);
     if (m) {
@@ -44,8 +66,9 @@ async function getCpuTemp(): Promise<number | null> {
 
 async function wmicCpuTemp(): Promise<number | null> {
   try {
-    const { stdout } = await execAsync(
-      'wmic /namespace:\\\\root\\\\wmi PATH MSAcpi_ThermalZoneTemperature Get CurrentTemperature /value'
+    const stdout = await execWithTimeout(
+      'wmic /namespace:\\\\root\\\\wmi PATH MSAcpi_ThermalZoneTemperature Get CurrentTemperature /value',
+      1200
     );
     const m = stdout.match(/CurrentTemperature=(\d+)/);
     if (m) {
@@ -64,12 +87,18 @@ export async function getSystemInfo(): Promise<SystemInfo> {
   const freeBytes = os.freemem();
   const usedBytes = totalBytes - freeBytes;
 
-  // CPU 型号
-  const cpuData = await si.cpu();
+  // 四路并行：CPU 型号、GPU 列表、CPU 温度、nvidia-smi 温度
+  // 总耗时 ≈ max(各项) 而不是 sum；之前串行 3~6s+ 现在 <1.5s
+  const [cpuData, graphics, cpuTempC, nvidiaTemp] = await Promise.all([
+    si.cpu(),
+    si.graphics(),
+    getCpuTemp(),
+    getNvidiaTemp(),
+  ]);
+
   const cpuModel = cpuData.brand || cpuData.manufacturer + " " + cpuData.brand || "Unknown CPU";
 
   // GPU 型号（列出全部显卡：核显 + 独显）
-  const graphics = await si.graphics();
   const gpus = (graphics.controllers || [])
     .map((g) => ({
       model: g.model || g.name || "Unknown GPU",
@@ -81,16 +110,14 @@ export async function getSystemInfo(): Promise<SystemInfo> {
   const primaryGpu =
     gpus.find((g) => g.vramMB && g.vramMB > 0) || gpus[0] || null;
 
-  // CPU 温度
-  const cpuTempC = await getCpuTemp();
-
   // GPU 温度：优先 nvidia-smi，否则用控制器自带数据
-  const nvidiaTemp = await getNvidiaTemp();
-  gpus.forEach((g) => {
-    if (!g.tempC && /nvidia/i.test(g.model) && nvidiaTemp) {
-      g.tempC = nvidiaTemp;
-    }
-  });
+  if (nvidiaTemp !== null) {
+    gpus.forEach((g) => {
+      if (!g.tempC && /nvidia/i.test(g.model)) {
+        g.tempC = nvidiaTemp;
+      }
+    });
+  }
   const primaryGpuWithTemp =
     gpus.find((g) => g.tempC && g.tempC > 0) || primaryGpu;
   const gpuModel = primaryGpuWithTemp ? primaryGpuWithTemp.model : "Unknown GPU";

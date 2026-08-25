@@ -25,10 +25,14 @@ function goVersions() {
 }
 
 async function loadSystemInfo() {
+  isDim.value = true;
   try {
     store.systemInfo = await invoke("getSystemInfo");
   } catch {
-    // ignore
+    // 出错时若已有旧数据则保留展示，否则仍显示检测中
+  } finally {
+    // 短暂保持变暗（180ms）让眼睛感知到"刷新了"，再恢复
+    setTimeout(() => { isDim.value = false; }, 180);
   }
 }
 
@@ -78,6 +82,11 @@ const visibleGpus = computed(() => {
   return store.systemInfo.gpus.filter((g) => compactGpuName(g.model) !== "—");
 });
 
+// 检测状态：控制"检测中"占位与数据淡入。
+// `store.systemInfoReady` 由 App.vue 统一管理（最低 500ms 占位时长），
+// 这里只负责反映到 UI：未就绪时显示"检测中"，轮询时短暂变暗提示刷新中。
+const isDim = ref(false); // 轮询触发时变暗的瞬时标志
+
 const terminalWrap = ref<HTMLElement | null>(null);
 const terminalHead = ref<HTMLElement | null>(null);
 const terminalNode = ref<HTMLElement | null>(null);
@@ -94,7 +103,12 @@ function syncTerminalHead() {
 
 onMounted(() => {
   loadSystemInfo();
-  systemTimer = setInterval(loadSystemInfo, 2000);
+  // 系统硬件信息轮询：5s 一次既保证温度/内存实时，又降低探测负担
+  systemTimer = setInterval(loadSystemInfo, 5000);
+  // 首屏首次若还未拿到，1.5s 后兜底再请求一次（避免单次失败后长时间空白）
+  setTimeout(() => {
+    if (!store.systemInfo) loadSystemInfo();
+  }, 1500);
   updateTime();
   timeTimer = setInterval(updateTime, 1000);
   window.addEventListener("resize", syncTerminalHead);
@@ -184,14 +198,17 @@ onUnmounted(() => {
               </div>
 
               <!-- 右下方数据节点 -->
-              <div ref="terminalNode" class="terminal-node">
-                <div class="terminal-metrics">
+              <div ref="terminalNode" class="terminal-node" :class="{ 'is-dim': isDim }">
+                <div v-if="!store.systemInfoReady" class="terminal-detecting">
+                  <span class="detecting-text">检测中<span class="dots"><i>.</i><i>.</i><i>.</i></span></span>
+                </div>
+                <div v-else class="terminal-metrics" :class="{ 'fade-in': store.systemInfoReady }">
                   <div class="metric-row">
                     <span class="metric-label flex items-center gap-1">
                       <Cpu :stroke-width="1.5" class="w-3 h-3" />
                       CPU
                     </span>
-                    <span class="metric-value truncate">{{ store.systemInfo ? compactCpuName(store.systemInfo.cpuModel) : "—" }}</span>
+                    <span class="metric-value truncate">{{ compactCpuName(store.systemInfo!.cpuModel) }}</span>
                   </div>
                   <div class="metric-row">
                     <span class="metric-label flex items-center gap-1">
@@ -213,7 +230,7 @@ onUnmounted(() => {
                       MEM
                     </span>
                     <span class="metric-value">
-                      {{ store.systemInfo ? fmtMem(store.systemInfo.memoryUsedGB, store.systemInfo.memoryTotalGB) : "—" }}
+                      {{ fmtMem(store.systemInfo!.memoryUsedGB, store.systemInfo!.memoryTotalGB) }}
                     </span>
                   </div>
                   <div class="metric-row">
@@ -238,7 +255,6 @@ onUnmounted(() => {
                     </span>
                   </div>
                 </div>
-
               </div>
             </div>
           </div>
@@ -255,11 +271,12 @@ onUnmounted(() => {
             <GitCommit :stroke-width="1.5" class="w-4 h-4" />
             <span class="text-[11px] uppercase tracking-[0.18em]">当前版本</span>
           </div>
-          <div class="text-paper font-bold text-[26px] tracking-tighter leading-none mt-1">
-            {{ store.status?.currentTag || "—" }}
+          <div class="text-paper font-bold text-[26px] tracking-tighter leading-none mt-1 bento-value" :class="{ 'is-ready': store.statusReady }">
+            <template v-if="store.status?.currentTag">{{ store.status.currentTag }}</template>
+            <span v-else class="bento-placeholder">检测中<span class="sb-dots"><i>.</i><i>.</i><i>.</i></span></span>
           </div>
           <div class="text-paper-faint font-mono text-[11px] mt-1 truncate">
-            {{ store.status?.currentCommit.slice(0, 12) || "" }}
+            {{ store.status?.currentCommit?.slice(0, 12) || "" }}
           </div>
         </div>
       </div>
@@ -271,11 +288,12 @@ onUnmounted(() => {
             <Layers :stroke-width="1.5" class="w-4 h-4" />
             <span class="text-[11px] uppercase tracking-[0.18em]">Python / torch</span>
           </div>
-          <div class="text-paper font-bold text-[22px] tracking-tighter leading-none mt-1">
-            {{ store.status?.pythonVersion.replace("Python ", "") || "—" }}
+          <div class="text-paper font-bold text-[22px] tracking-tighter leading-none mt-1 bento-value" :class="{ 'is-ready': store.statusReady }">
+            <template v-if="store.status?.pythonVersion">{{ store.status.pythonVersion.replace("Python ", "") }}</template>
+            <span v-else class="bento-placeholder">检测中<span class="sb-dots"><i>.</i><i>.</i><i>.</i></span></span>
           </div>
           <div class="text-paper-dim font-mono text-[12px] mt-1">
-            {{ store.status?.torchVersion || "—" }}
+            {{ store.status?.torchVersion || "" }}
           </div>
         </div>
       </div>
@@ -287,8 +305,9 @@ onUnmounted(() => {
             <Boxes :stroke-width="1.5" class="w-4 h-4" />
             <span class="text-[11px] uppercase tracking-[0.18em]">备份数量</span>
           </div>
-          <div class="text-paper font-bold text-[26px] tracking-tighter leading-none mt-1">
-            {{ store.status?.backupCount ?? 0 }}
+          <div class="text-paper font-bold text-[26px] tracking-tighter leading-none mt-1 bento-value" :class="{ 'is-ready': store.backupsReady }">
+            <template v-if="store.backupsReady">{{ store.status?.backupCount ?? 0 }}</template>
+            <span v-else class="bento-placeholder">检测中<span class="sb-dots"><i>.</i><i>.</i><i>.</i></span></span>
           </div>
           <div class="text-paper-faint text-[11px] mt-1 flex items-center gap-1.5">
             <ShieldCheck :stroke-width="1.5" class="w-3 h-3 text-ok" />
@@ -377,23 +396,59 @@ onUnmounted(() => {
 }
 .terminal-node {
   transform-origin: center;
-  animation: nodePop 0.9s cubic-bezier(0.33, 0, 0.1, 1) 0.5s both;
+  /* 改为纯淡入，去掉 scale 回弹，避免「跳动抖动」观感 */
+  animation: nodeFadeIn 1s cubic-bezier(0.16, 1, 0.3, 1) 0.35s both;
+  transition: opacity 0.45s ease;
 }
-@keyframes nodePop {
+@keyframes nodeFadeIn {
   0% {
     opacity: 0;
-    transform: scale(0.92);
-  }
-  55% {
-    opacity: 1;
-    transform: scale(1.03);
-  }
-  80% {
-    transform: scale(0.98);
   }
   100% {
     opacity: 1;
-    transform: scale(1);
+  }
+}
+/* 重新检测时整块变暗，提示数据待刷新 */
+.terminal-node.is-dim {
+  opacity: 0.45;
+}
+.terminal-detecting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 86px;
+}
+.detecting-text {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  color: rgb(var(--c-paper) / 0.55);
+}
+/* 占位点呼吸节奏温和 + 错开，避免「抖动」观感 */
+.detecting-text .dots i {
+  display: inline-block;
+  opacity: 0.2;
+  animation: dotPulse 3s infinite ease-in-out;
+}
+.detecting-text .dots i:nth-child(2) { animation-delay: 1s; }
+.detecting-text .dots i:nth-child(3) { animation-delay: 2s; }
+@keyframes dotPulse {
+  0%, 100% { opacity: 0.2; }
+  50% { opacity: 0.55; }
+}
+/* 检测完成后数据柔和淡入（更长、更自然） */
+.terminal-metrics.fade-in {
+  animation: metricsFade 1s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes metricsFade {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 .terminal-head {
@@ -495,6 +550,36 @@ onUnmounted(() => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 占位（检测中）时完全隐藏，避免「半透明文字」造成的视觉抖动。
+   就绪后通过关键帧做一次真正的从 0→1 淡入（更长、更柔和）。 */
+.bento-value {
+  opacity: 0;
+}
+.bento-value.is-ready {
+  animation: bentoFadeIn 1s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes bentoFadeIn {
+  0% { opacity: 0; transform: translateY(4px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+.bento-placeholder {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 16px;
+  font-weight: 500;
+  color: rgb(var(--c-paper) / 0.55);
+}
+.sb-dots i {
+  display: inline-block;
+  opacity: 0.2;
+  animation: bentoDotPulse 3s infinite ease-in-out;
+}
+.sb-dots i:nth-child(2) { animation-delay: 1s; }
+.sb-dots i:nth-child(3) { animation-delay: 2s; }
+@keyframes bentoDotPulse {
+  0%, 100% { opacity: 0.2; }
+  50% { opacity: 0.55; }
 }
 @media (max-width: 1024px) {
   .terminal-desc {

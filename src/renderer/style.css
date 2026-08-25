@@ -621,23 +621,23 @@
  * 即使 JS/Transition/KeepAlive 出现异常，元素动画结束态也一定是 opacity:1
  * --------------------------------------------------------------------------- */
 @keyframes reveal-up {
-  from { opacity: 0; transform: translateY(26px); }
+  from { opacity: 0; transform: translateY(18px); }
   to   { opacity: 1; transform: none; }
 }
 @keyframes reveal-down {
-  from { opacity: 0; transform: translateY(-24px); }
+  from { opacity: 0; transform: translateY(-16px); }
   to   { opacity: 1; transform: none; }
 }
 @keyframes reveal-left {
-  from { opacity: 0; transform: translateX(-36px); }
+  from { opacity: 0; transform: translateX(-24px); }
   to   { opacity: 1; transform: none; }
 }
 @keyframes reveal-right {
-  from { opacity: 0; transform: translateX(36px); }
+  from { opacity: 0; transform: translateX(24px); }
   to   { opacity: 1; transform: none; }
 }
 @keyframes reveal-scale {
-  from { opacity: 0; transform: scale(0.95); }
+  from { opacity: 0; transform: scale(0.96); }
   to   { opacity: 1; transform: none; }
 }
 @keyframes reveal-fade {
@@ -645,8 +645,10 @@
   to   { opacity: 1; }
 }
 
+/* LUMEN 同款：长而柔的一次性入场，强 ease-out 自然减速，无回弹。
+   时长 0.8s 与页面容器 .page-enter(0.5s) 协调但略长，让子元素错峰滑入有层次。 */
 .reveal-anim {
-  animation: reveal-up 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: reveal-up 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 .reveal-anim.reveal-down   { animation-name: reveal-down; }
 .reveal-anim.reveal-left   { animation-name: reveal-left; }

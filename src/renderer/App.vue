@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { onMounted, ref, watch } from "vue";
 import { store } from "./store";
 import { invoke } from "./composables/useApi";
 import StatusBar from "./components/StatusBar.vue";
@@ -81,7 +81,11 @@ onMounted(async () => {
   } catch {
     /* 忽略 */
   }
+  // 启动"检测中"→淡入过渡（最低 500ms 占位时间，避免 IPC 缓存导致"突然跳出来"）
+  setReadyWithMinDelay();
   await refresh();
+  // 若 refresh 极快完成（如命中缓存），再补一次以保证 setReadyWithMinDelay 已开始计时
+  setReadyWithMinDelay();
 });
 
 async function refresh() {
@@ -101,6 +105,26 @@ async function refresh() {
     store.pushLog({ time: "", level: "error", text: `初始化失败: ${e?.message || e}` });
   }
 }
+
+// 监听 store 数据首次到达：用于控制"检测中"→淡入的过渡
+// IPC 有缓存，refresh 通常 <50ms 就返回——但我们要保证最低 500ms 的占位，
+// 否则"检测中"文字几乎看不到，数据就像突然跳出来一样。
+// 状态挂到 store 上，让 StatusBar / Dashboard 等子组件直接读取。
+const MIN_DETECTING_MS = 500;
+
+function setReadyWithMinDelay() {
+  const start = Date.now();
+  setTimeout(() => {
+    if (store.status) store.statusReady = true;
+    if (store.backups) store.backupsReady = true;
+    if (store.systemInfo) store.systemInfoReady = true;
+  }, Math.max(0, MIN_DETECTING_MS - (Date.now() - start)));
+}
+
+// 兜底：一旦 store 任意一项赋值（子页面调 refresh 触发的），也立即认为 ready
+watch(() => store.status, (v) => { if (v) store.statusReady = true; });
+watch(() => store.systemInfo, (v) => { if (v) store.systemInfoReady = true; });
+watch(() => store.backups, (v) => { if (v) store.backupsReady = true; });
 </script>
 
 <template>
@@ -286,19 +310,17 @@ async function refresh() {
 </template>
 
 <style scoped>
-/* 页面切换衔接动画（快速利落；out-in 保证不叠加） */
-.page-enter-active {
-  transition: opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1),
-    transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-}
+/* 页面切换衔接（对齐 LUMEN 的自然观感）：
+   · 旧页瞬间离场（不淡出、不黑屏），避免 opacity:0→0 的"闪一下"；
+   · 新页只做纯淡入（去掉 translateY 位移），不再整体下沉回弹，避免抖动感；
+   · 时长 0.45s + 强 ease-out(cubic-bezier(0.16,1,0.3,1))，柔和自然淡入。 */
 .page-leave-active {
-  transition: opacity 0.08s ease;
+  transition: none;
+}
+.page-enter-active {
+  transition: opacity 1s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .page-enter-from {
-  opacity: 0;
-  transform: translateY(10px);
-}
-.page-leave-to {
   opacity: 0;
 }
 </style>
