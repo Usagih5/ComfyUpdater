@@ -4,7 +4,7 @@ dist-main/
 dist-renderer/
 *.log
 package-lock.json
-_codebuddy/
+.codebuddy/
 _checkstub.ps1
 build.log
 dev.log
@@ -17,3 +17,5 @@ imp_base.css
 imp_index.css
 impeccable.html
 exclude.txt
+src/shared/*.js.map
+*.map
