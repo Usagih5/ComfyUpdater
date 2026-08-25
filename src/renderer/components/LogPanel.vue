@@ -29,7 +29,7 @@ function color(level: string): string {
     </div>
 
     <div class="lumen-log-body relative h-full w-full">
-      <!-- lumen 多边形描边边框：上边完整，下边左下角切角 -->
+      <!-- lumen 多边形描边边框：上边完整，下边左下角切角（仅围绕日志卡片，非全屏） -->
       <svg
         class="pointer-events-none absolute inset-0 h-full w-full"
         viewBox="0 0 280 168"
@@ -101,8 +101,13 @@ function color(level: string): string {
   font-weight: 700;
   z-index: 2;
 }
+/* 浅色主题：标签蓝底固定，文字保持黑以保证可读 */
+:root.light .lumen-log-eyebrow {
+  background: rgb(175 221 255);
+  color: #000;
+}
 
-/* 主容器 */
+/* 主容器：仅围绕日志卡片，不铺满全屏 */
 .lumen-log-body {
   flex: 1;
   min-height: 0;
@@ -115,6 +120,13 @@ function color(level: string): string {
 .lumen-log-body svg {
   inset: 0;
   z-index: 0;
+}
+/* 浅色主题：背景改为浅色半透明，文字与边框适配，蓝框保留 lumen 蓝 */
+:root.light .lumen-log-body {
+  background: rgba(0, 0, 0, 0.035);
+}
+:root.light .lumen-log-body > svg polygon {
+  stroke: rgba(6, 95, 70, 0.55);
 }
 
 /* 头部 */
@@ -136,6 +148,9 @@ function color(level: string): string {
   color: rgba(255, 255, 255, 0.45);
   text-transform: uppercase;
 }
+:root.light .lumen-log-title {
+  color: rgba(28, 25, 23, 0.5);
+}
 
 /* 清空按钮 */
 .lumen-log-clear {
@@ -155,6 +170,10 @@ function color(level: string): string {
 .lumen-log-clear:hover {
   color: #ff6b6b;
   background: rgba(255, 107, 107, 0.08);
+}
+:root.light .lumen-log-clear {
+  color: rgba(28, 25, 23, 0.55);
+  background: rgba(0, 0, 0, 0.05);
 }
 
 /* 日志滚动区 */
@@ -178,6 +197,9 @@ function color(level: string): string {
   background: rgba(175, 221, 255, 0.2);
   border-radius: 3px;
 }
+:root.light .lumen-log-scroll::-webkit-scrollbar-thumb {
+  background: rgba(6, 95, 70, 0.25);
+}
 
 .lumen-log-row {
   display: grid;
@@ -195,5 +217,11 @@ function color(level: string): string {
   color: rgba(255, 255, 255, 0.7);
   word-break: break-word;
   overflow-wrap: anywhere;
+}
+:root.light .lumen-log-time {
+  color: rgba(28, 25, 23, 0.4);
+}
+:root.light .lumen-log-text {
+  color: rgba(28, 25, 23, 0.72);
 }
 </style>

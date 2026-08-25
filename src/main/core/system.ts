@@ -6,6 +6,42 @@ import type { SystemInfo } from "../../shared/types.js";
 
 const execAsync = promisify(exec);
 
+async function runCmd(cmd: string): Promise<string> {
+  try {
+    const { stdout } = await execAsync(cmd, { encoding: "utf8", windowsHide: true });
+    return stdout || "";
+  } catch {
+    return "";
+  }
+}
+
+async function getNvidiaTemp(): Promise<number | null> {
+  const out = await runCmd(
+    'nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader,nounits'
+  );
+  const vals = out.split("\n").map((s) => parseFloat(s.trim())).filter((n) => !Number.isNaN(n) && n > 0);
+  return vals.length ? Math.round(vals[0]) : null;
+}
+
+async function getCpuTemp(): Promise<number | null> {
+  try {
+    const temp = await si.cpuTemperature();
+    if (typeof temp.main === "number" && temp.main > 0) return Math.round(temp.main);
+  } catch { /* ignore */ }
+
+  if (os.platform() === "win32") {
+    const out = await runCmd(
+      'wmic /namespace:\\\\root\\\\wmi PATH MSAcpi_ThermalZoneTemperature Get CurrentTemperature /value'
+    );
+    const m = out.match(/CurrentTemperature=(\d+)/);
+    if (m) {
+      const k = parseInt(m[1], 10);
+      return Math.round(k / 10 - 273.15);
+    }
+  }
+  return null;
+}
+
 async function wmicCpuTemp(): Promise<number | null> {
   try {
     const { stdout } = await execAsync(
@@ -44,20 +80,21 @@ export async function getSystemInfo(): Promise<SystemInfo> {
   // 兼容旧字段：取第一个有显存的，没有则取第一个
   const primaryGpu =
     gpus.find((g) => g.vramMB && g.vramMB > 0) || gpus[0] || null;
-  const gpuModel = primaryGpu ? primaryGpu.model : "Unknown GPU";
-  const gpuTempC = primaryGpu ? primaryGpu.tempC : null;
 
-  // CPU 温度：优先 systeminformation，读不到再用 Windows WMI
-  let cpuTempC: number | null = null;
-  try {
-    const temp = await si.cpuTemperature();
-    if (typeof temp.main === "number" && temp.main > 0) cpuTempC = Math.round(temp.main);
-  } catch {
-    // ignore
-  }
-  if (cpuTempC === null && os.platform() === "win32") {
-    cpuTempC = await wmicCpuTemp();
-  }
+  // CPU 温度
+  const cpuTempC = await getCpuTemp();
+
+  // GPU 温度：优先 nvidia-smi，否则用控制器自带数据
+  const nvidiaTemp = await getNvidiaTemp();
+  gpus.forEach((g) => {
+    if (!g.tempC && /nvidia/i.test(g.model) && nvidiaTemp) {
+      g.tempC = nvidiaTemp;
+    }
+  });
+  const primaryGpuWithTemp =
+    gpus.find((g) => g.tempC && g.tempC > 0) || primaryGpu;
+  const gpuModel = primaryGpuWithTemp ? primaryGpuWithTemp.model : "Unknown GPU";
+  const gpuTempC = primaryGpuWithTemp ? primaryGpuWithTemp.tempC : null;
 
   return {
     cpuModel: cpuModel.replace(/\s+/g, " ").trim(),

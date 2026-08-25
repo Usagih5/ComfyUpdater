@@ -5,6 +5,13 @@ import LogPanel from "../components/LogPanel.vue";
 import { invoke } from "../composables/useApi";
 import { Play, Cpu, ArrowUpRight, ShieldCheck, GitCommit, Boxes, Layers, Thermometer, MemoryStick, MonitorSmartphone } from "lucide-vue-next";
 
+const nowTime = ref("—");
+let systemTimer: ReturnType<typeof setInterval> | null = null;
+let timeTimer: ReturnType<typeof setInterval> | null = null;
+function updateTime() {
+  nowTime.value = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+}
+
 defineProps<{ refresh: () => void }>();
 
 function launchGPU() {
@@ -24,8 +31,6 @@ async function loadSystemInfo() {
     // ignore
   }
 }
-
-let systemTimer: ReturnType<typeof setInterval> | null = null;
 
 function fmtTemp(c: number | null | undefined): string {
   if (c === null || c === undefined) return "—";
@@ -89,7 +94,9 @@ function syncTerminalHead() {
 
 onMounted(() => {
   loadSystemInfo();
-  systemTimer = setInterval(loadSystemInfo, 5000);
+  systemTimer = setInterval(loadSystemInfo, 2000);
+  updateTime();
+  timeTimer = setInterval(updateTime, 1000);
   window.addEventListener("resize", syncTerminalHead);
   syncTerminalHead();
 });
@@ -98,6 +105,7 @@ onUpdated(() => {
 });
 onUnmounted(() => {
   if (systemTimer) clearInterval(systemTimer);
+  if (timeTimer) clearInterval(timeTimer);
   window.removeEventListener("resize", syncTerminalHead);
 });
 </script>
@@ -110,7 +118,7 @@ onUnmounted(() => {
       <div class="bezel-core p-6 sm:p-7 relative overflow-hidden">
         <div class="lumen-tag lumen-tag-hero">
           <div class="lumen-tag-row"><span class="lumen-tag-line" /><span class="lumen-tag-text">[ OVERVIEW ]</span></div>
-          <span class="lumen-time">SYSTEM / {{ store.systemInfo?.timestamp || "—" }}</span>
+          <span class="lumen-time">SYSTEM / {{ nowTime }}</span>
         </div>
         <div class="bg-glow -right-24 -top-24 w-96 h-96"></div>
         <div class="relative flex flex-col lg:flex-row gap-6 lg:gap-10 items-start lg:items-center">
@@ -169,7 +177,6 @@ onUnmounted(() => {
                   <polyline
                     points="-20,18 8,18 25,110"
                     fill="none"
-                    stroke="rgba(255,255,255,0.45)"
                     stroke-width="1"
                     vector-effect="non-scaling-stroke"
                   />
@@ -215,11 +222,19 @@ onUnmounted(() => {
                       TEMP
                     </span>
                     <span class="metric-value">
-                      CPU {{ fmtTemp(store.systemInfo?.cpuTempC) }} / GPU
+                      CPU {{ fmtTemp(store.systemInfo?.cpuTempC) }}
                       <template v-if="visibleGpus.length">
-                        <span v-for="(g, i) in visibleGpus" :key="i">{{ fmtTemp(g.tempC) }}<span v-if="i < visibleGpus.length - 1">·</span></span>
+                        <span
+                          v-for="(g, i) in visibleGpus"
+                          :key="i"
+                          class="inline-flex items-center gap-1"
+                        >
+                          <span class="mx-1">·</span>
+                          <span>GPU{{ visibleGpus.length > 1 ? i + 1 : '' }}</span>
+                          <span>{{ fmtTemp(g.tempC) }}</span>
+                        </span>
                       </template>
-                      <span v-else>—</span>
+                      <span v-else> · GPU —</span>
                     </span>
                   </div>
                 </div>
@@ -304,14 +319,14 @@ onUnmounted(() => {
 .lumen-tag-line {
   width: 24px;
   height: 1px;
-  background: rgba(175, 221, 255, 0.5);
+  background: rgb(var(--accent) / 0.5);
 }
 .lumen-tag-text {
   font-family: "Manrope", Arial, sans-serif;
   font-size: 10px;
   line-height: 1;
   letter-spacing: 0.12em;
-  color: #afddff;
+  color: rgb(var(--accent));
   white-space: nowrap;
 }
 .lumen-tag-hero {
@@ -329,7 +344,7 @@ onUnmounted(() => {
   font-size: 11px;
   line-height: 1;
   letter-spacing: 0.08em;
-  color: #ffffff;
+  color: rgb(var(--c-paper));
   white-space: nowrap;
 }
 @media (max-width: 640px) {
@@ -401,7 +416,7 @@ onUnmounted(() => {
   font-size: 10px;
   line-height: 1;
   letter-spacing: 0.12em;
-  color: #afddff;
+  color: rgb(var(--accent));
   white-space: nowrap;
   margin-bottom: 6px;
 }
@@ -411,7 +426,7 @@ onUnmounted(() => {
   font-family: "Manrope", Arial, sans-serif;
   font-size: 10px;
   line-height: 14px;
-  color: rgba(255, 255, 255, 0.35);
+  color: rgb(var(--c-paper) / 0.35);
   text-align: left;
 }
 .terminal-wire {
@@ -422,6 +437,11 @@ onUnmounted(() => {
   overflow: visible;
   z-index: 1;
 }
+.terminal-wire polyline {
+  stroke: rgb(var(--c-paper) / 0.45);
+  fill: none;
+  stroke-width: 1;
+}
 .terminal-node {
   position: absolute;
   bottom: 0;
@@ -429,8 +449,8 @@ onUnmounted(() => {
   width: 100%;
   min-height: 110px;
   padding: 12px 16px 22px 16px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgb(var(--c-paper) / 0.18);
+  background: rgb(var(--c-void) / 0.22);
   border-radius: 2px;
   overflow: hidden;
   pointer-events: auto;
@@ -449,13 +469,13 @@ onUnmounted(() => {
   line-height: 18px;
 }
 .metric-label {
-  color: rgba(255, 255, 255, 0.4);
+  color: rgb(var(--c-paper) / 0.45);
   font-family: "Manrope", Arial, sans-serif;
   letter-spacing: 0.08em;
   white-space: nowrap;
 }
 .metric-value {
-  color: rgba(255, 255, 255, 0.8);
+  color: rgb(var(--c-paper) / 0.85);
   font-family: "JetBrains Mono", monospace;
   text-align: right;
   white-space: nowrap;

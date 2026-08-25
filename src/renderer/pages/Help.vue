@@ -34,7 +34,7 @@ const steps = [
 </script>
 
 <template>
-  <div class="py-6 space-y-5 w-full max-w-3xl mx-auto">
+  <div class="py-6 space-y-5 w-full max-w-6xl mx-auto">
     <div v-reveal="{ y: 16 }">
       <h1 class="text-[26px] font-bold text-paper tracking-tight">
         使用<span class="display">说明</span>

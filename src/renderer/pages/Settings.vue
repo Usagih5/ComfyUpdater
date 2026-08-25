@@ -58,7 +58,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="py-6 space-y-5 w-full max-w-3xl mx-auto">
+  <div class="py-6 space-y-5 w-full max-w-6xl mx-auto">
     <div v-reveal="{ y: 16 }">
       <h1 class="text-[26px] font-bold text-paper tracking-tight">
         设<span class="display">置</span>
@@ -83,7 +83,7 @@ onMounted(() => {
         <div class="relative">
           <FolderOpen
             :stroke-width="1.5"
-            class="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-paper-faint"
+            class="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-paper"
           />
           <input
             v-model="rootDir"
@@ -103,7 +103,7 @@ onMounted(() => {
               class="btn-ghost h-8 px-3 text-[11px] flex items-center gap-1.5 max-w-full"
               :title="p"
             >
-              <Check :stroke-width="2" class="w-3 h-3 text-ok" />
+              <Check class="icon-emph w-3 h-3 text-ok" />
               <span class="truncate max-w-[280px] font-mono">{{ p }}</span>
             </button>
           </div>
@@ -138,7 +138,7 @@ onMounted(() => {
     <div class="bezel-shell" v-reveal="{ y: 20, delay: 40 }">
       <div class="bezel-core p-6 space-y-4">
         <div class="flex items-center gap-2 text-paper-faint">
-          <Monitor :stroke-width="1.5" class="w-4 h-4" />
+          <Monitor :stroke-width="1.5" class="w-4 h-4 text-paper" />
           <label class="text-[11px] uppercase tracking-[0.18em]">窗口尺寸</label>
         </div>
         <div class="flex items-center gap-3">
@@ -210,13 +210,14 @@ onMounted(() => {
       </div>
     </div>
 
-    <button
-      @click="save"
-      class="btn-solid h-12 px-8 text-[14px]"
-      v-reveal="{ y: 16, delay: 120 }"
-    >
-      <Save :stroke-width="2" class="w-4 h-4" />
-      {{ saved ? "已保存" : "保存设置" }}
-    </button>
+    <div class="flex justify-center" v-reveal="{ y: 16, delay: 120 }">
+      <button
+        @click="save"
+        class="btn-solid h-12 px-8 text-[14px]"
+      >
+        <Save :stroke-width="2" class="w-4 h-4" />
+        {{ saved ? "已保存" : "保存设置" }}
+      </button>
+    </div>
   </div>
 </template>

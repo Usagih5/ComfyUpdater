@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, onUnmounted } from "vue";
+import { ref, onMounted, computed, onUnmounted, nextTick, watch } from "vue";
 import { store } from "../store";
 import type { VersionInfo } from "../../shared/types";
 import LogPanel from "../components/LogPanel.vue";
@@ -17,6 +17,13 @@ const currentStep = ref(-1);
 const unsub = ref<() => void>();
 const versionDropdownOpen = ref(false);
 const versionDropdownRef = ref<HTMLElement | null>(null);
+const versionListRef = ref<HTMLElement | null>(null);
+const versionItemRefs = ref<Record<string, HTMLElement | null>>({});
+const dropdownListRef = ref<HTMLElement | null>(null);
+const dropdownItemRefs = ref<Record<string, HTMLElement | null>>({});
+const highlightY = ref(0);
+const highlightH = ref(0);
+const highlightReady = ref(false);
 
 const hasGitRepo = computed(() => !!store.detect?.hasGitRepo);
 const selectedVersionLabel = computed(() => {
@@ -25,8 +32,63 @@ const selectedVersionLabel = computed(() => {
   return `${v.tag}${v.isCurrent ? " (当前)" : ""}${v.isStable ? " · 稳定" : ""}`;
 });
 
+function setItemRef(tag: string, el: any) {
+  if (el) versionItemRefs.value[tag] = el as HTMLElement;
+  else delete versionItemRefs.value[tag];
+}
+function setDropdownItemRef(tag: string, el: any) {
+  if (el) dropdownItemRefs.value[tag] = el as HTMLElement;
+  else delete dropdownItemRefs.value[tag];
+}
+function scrollDropdownToSelected() {
+  const el = selected.value ? dropdownItemRefs.value[selected.value] : null;
+  const container = dropdownListRef.value;
+  if (!el || !container) return;
+  const cRect = container.getBoundingClientRect();
+  const elRect = el.getBoundingClientRect();
+  const offset = elRect.top - cRect.top;
+  // 如果已在可视区内（无需滚动），直接返回；否则居中显示
+  if (offset >= 0 && offset + elRect.height <= container.clientHeight) {
+    container.scrollTop = container.scrollTop;
+    return;
+  }
+  const target = container.scrollTop + offset - (container.clientHeight - elRect.height) / 2;
+  // 使用 instant 滚动，确保打开弹窗时立刻到位，不被后续动画干扰
+  container.scrollTo({ top: Math.max(0, target), behavior: "auto" });
+}
+function updateHighlight() {
+  const el = selected.value ? versionItemRefs.value[selected.value] : null;
+  const container = versionListRef.value;
+  if (!el || !container) {
+    highlightReady.value = false;
+    return;
+  }
+  const elRect = el.getBoundingClientRect();
+  const cRect = container.getBoundingClientRect();
+  highlightY.value = elRect.top - cRect.top + container.scrollTop;
+  highlightH.value = elRect.height;
+  highlightReady.value = true;
+}
+function scrollSelectedIntoView() {
+  const el = selected.value ? versionItemRefs.value[selected.value] : null;
+  const container = versionListRef.value;
+  if (!el || !container) return;
+  // 计算目标 scrollTop，让选中项居于容器可视区中央
+  const cRect = container.getBoundingClientRect();
+  const elRect = el.getBoundingClientRect();
+  const target = container.scrollTop + (elRect.top - cRect.top) - (container.clientHeight - elRect.height) / 2;
+  container.scrollTo({
+    top: Math.max(0, target),
+    behavior: "smooth"
+  });
+}
+
 function toggleVersionDropdown() {
   versionDropdownOpen.value = !versionDropdownOpen.value;
+  // 打开时滚动到当前选中版本，等 Transition enter 完成
+  if (versionDropdownOpen.value) {
+    nextTick(() => nextTick(() => scrollDropdownToSelected()));
+  }
 }
 function selectVersion(tag: string) {
   selected.value = tag;
@@ -49,6 +111,25 @@ onUnmounted(() => {
   sizeUnsub?.();
 });
 
+watch(
+  () => selected.value,
+  () => {
+    // 使用 flush: 'post' + 双重 nextTick 确保 TransitionGroup 的 ref 绑定 + class 更新都已完成
+    nextTick(() => {
+      nextTick(() => {
+        updateHighlight();
+        scrollSelectedIntoView();
+        // 兜底：若 scrollIntoView 在动画过程中被抵消，最后再补一次
+        setTimeout(() => {
+          updateHighlight();
+          scrollSelectedIntoView();
+        }, 350);
+      });
+    });
+  },
+  { flush: "post" }
+);
+
 function fmtDate(iso?: string): string {
   if (!iso) return "";
   try { return iso.slice(0, 10); } catch { return iso; }
@@ -68,6 +149,19 @@ const filtered = computed(() => {
   const q = search.value.trim().toLowerCase();
   return store.versions.filter((v) => !q || v.tag.toLowerCase().includes(q));
 });
+
+watch(
+  () => filtered.value.length,
+  () => {
+    nextTick(updateHighlight);
+  }
+);
+watch(
+  () => store.busy,
+  () => {
+    nextTick(updateHighlight);
+  }
+);
 
 let sizeUnsub: (() => void) | null = null;
 
@@ -154,7 +248,19 @@ async function doUpdate() {
   }
 }
 
-onMounted(() => loadVersions(true));
+onMounted(async () => {
+  await loadVersions(true);
+  // 等所有入场动画（含 12*24ms 的 transitionDelay）结束后再放置高亮条
+  // +0ms、288ms 之后动画本身 0.3s ≈ 600ms 内完成
+  setTimeout(() => {
+    updateHighlight();
+    scrollSelectedIntoView();
+  }, 700);
+  window.addEventListener("resize", updateHighlight);
+});
+onUnmounted(() => {
+  window.removeEventListener("resize", updateHighlight);
+});
 </script>
 
 <template>
@@ -252,24 +358,25 @@ onMounted(() => loadVersions(true));
               </button>
               <Transition name="dropdown">
                 <div v-if="versionDropdownOpen" class="version-select-dropdown">
-                  <div class="max-h-[240px] overflow-y-auto py-1 no-scrollbar min-w-0">
+                  <div ref="dropdownListRef" class="max-h-[240px] overflow-y-auto py-1 no-scrollbar min-w-0">
                     <button
                       v-for="v in filtered"
                       :key="v.tag"
+                      :ref="(el) => setDropdownItemRef(v.tag, el)"
                       @click.stop="selectVersion(v.tag)"
                       class="version-select-option w-full"
                       :class="selected === v.tag ? 'version-select-active' : 'version-select-idle'"
                     >
                       <div class="flex flex-col items-start min-w-0 w-full overflow-hidden">
                         <div class="flex items-center gap-2 w-full min-w-0">
-                          <GitCommit :stroke-width="1.5" class="w-3.5 h-3.5 text-paper-faint shrink-0" />
+                          <GitCommit :stroke-width="1.5" class="w-3.5 h-3.5 text-paper shrink-0" />
                           <span class="font-mono text-[13px] truncate min-w-0">{{ v.tag }}</span>
                           <span v-if="v.isStable" class="text-[10px] uppercase tracking-widest text-ok font-semibold shrink-0">稳定</span>
                           <span v-if="v.tag === 'master'" class="text-[10px] uppercase tracking-widest text-warn font-semibold shrink-0">开发</span>
                         </div>
                         <div class="text-[10px] text-paper-faint/60 font-mono mt-0.5 truncate w-full min-w-0 text-left">{{ versionMeta(v) }}</div>
                       </div>
-                      <Check v-if="selected === v.tag" :stroke-width="2.5" class="w-3.5 h-3.5 text-ok shrink-0 self-center" />
+                      <Check v-if="selected === v.tag" class="icon-emph w-3.5 h-3.5 text-ok shrink-0 self-center" />
                     </button>
                     <p v-if="filtered.length === 0" class="text-paper-faint text-center py-4 text-[12px]">
                       无匹配版本
@@ -286,7 +393,7 @@ onMounted(() => loadVersions(true));
                 class="w-5 h-5 rounded-full flex items-center justify-center border transition-all duration-300"
                 :class="withDeps ? 'bg-paper border-transparent' : 'check-idle'"
               >
-                <Check v-if="withDeps" :stroke-width="2.5" class="w-3 h-3 text-void" />
+                <Check v-if="withDeps" class="icon-emph w-3 h-3 text-void" />
               </span>
               <input type="checkbox" v-model="withDeps" class="hidden" />
               同时更新 Python 依赖
@@ -296,7 +403,7 @@ onMounted(() => loadVersions(true));
                 class="w-5 h-5 rounded-full flex items-center justify-center border transition-all duration-300"
                 :class="fullBackup ? 'bg-paper border-transparent' : 'check-idle'"
               >
-                <Check v-if="fullBackup" :stroke-width="2.5" class="w-3 h-3 text-void" />
+                <Check v-if="fullBackup" class="icon-emph w-3 h-3 text-void" />
               </span>
               <input type="checkbox" v-model="fullBackup" class="hidden" />
               升级前整目录备份（推荐）
@@ -312,7 +419,7 @@ onMounted(() => loadVersions(true));
             :disabled="store.busy || !selected || !hasGitRepo"
             class="btn-solid w-full h-12 text-[14px]"
           >
-            <Check :stroke-width="2" class="w-4 h-4" />
+            <Check class="icon-emph w-4 h-4" />
             {{ store.busy ? "执行中" : "开始升级" }}
           </button>
         </div>
@@ -321,44 +428,59 @@ onMounted(() => loadVersions(true));
       <!-- 版本列表卡（宽 3） -->
       <div class="bezel-shell lg:col-span-3" v-reveal="{ y: 24, delay: 100 }">
         <div class="bezel-core p-6">
-          <div class="relative flex-1 max-w-xs mb-4">
+          <div class="relative w-full mb-4">
             <Search
               :stroke-width="1.5"
-              class="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-paper-faint"
+              class="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-paper"
             />
             <input
               v-model="search"
               placeholder="搜索版本号"
-              class="input-floria !pl-10 !py-2.5"
+              class="input-floria w-full !pl-10 !py-2.5"
             />
           </div>
 
-          <TransitionGroup
-            tag="div"
-            name="version-list"
-            class="space-y-2 max-h-[340px] overflow-y-auto pr-1 no-scrollbar"
+          <div
+            ref="versionListRef"
+            class="relative max-h-[340px] overflow-y-auto pr-1 no-scrollbar"
           >
-            <button
-              v-for="(v, i) in filtered"
-              :key="v.tag"
-              :style="{ transitionDelay: store.busy ? `${Math.min(i, 12) * 24}ms` : '0ms' }"
-              @click="selected = v.tag"
-              class="w-full flex items-center justify-between px-4 py-3 rounded-2xl text-left transition-colors duration-200 cursor-pointer border version-item"
-              :class="selected === v.tag ? 'version-selected' : 'version-idle'"
+            <!-- 浮动选中指示器（高亮条平移到当前选中项） -->
+            <div
+              class="version-highlight"
+              :class="{ 'is-ready': highlightReady }"
+              :style="{
+                transform: `translate3d(0, ${highlightY}px, 0)`,
+                height: highlightH + 'px'
+              }"
+              aria-hidden="true"
+            ></div>
+            <TransitionGroup
+              tag="div"
+              name="version-list"
+              class="space-y-2 relative"
             >
-              <div class="flex flex-col min-w-0">
-                <div class="flex items-center gap-3">
-                  <GitCommit :stroke-width="1.5" class="w-4 h-4 text-paper-faint" />
-                  <span class="text-[14px] text-paper font-medium font-mono">{{ v.tag }}</span>
-                  <span v-if="v.isStable" class="text-[10px] uppercase tracking-widest text-ok font-semibold">稳定</span>
-                  <span v-if="v.tag === 'master'" class="text-[10px] uppercase tracking-widest text-warn font-semibold">开发</span>
+              <button
+                v-for="(v, i) in filtered"
+                :key="v.tag"
+                :ref="(el) => setItemRef(v.tag, el)"
+                :style="{ transitionDelay: store.busy ? `${Math.min(i, 12) * 24}ms` : '0ms' }"
+                @click="selected = v.tag"
+                class="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-left transition-colors duration-200 cursor-pointer border version-item"
+                :class="selected === v.tag ? 'version-selected' : 'version-idle'"
+              >
+                <div class="flex items-center gap-3 min-w-0">
+                  <GitCommit :stroke-width="1.5" class="w-4 h-4 text-paper shrink-0" />
+                  <span class="text-[14px] text-paper font-medium font-mono truncate">{{ v.tag }}</span>
+                  <span v-if="v.isStable" class="text-[10px] uppercase tracking-widest text-ok font-semibold shrink-0">稳定</span>
+                  <span v-if="v.tag === 'master'" class="text-[10px] uppercase tracking-widest text-warn font-semibold shrink-0">开发</span>
                 </div>
-                <div class="text-[11px] text-paper-faint/60 font-mono mt-1">{{ versionMeta(v) }}</div>
-              </div>
-              <span v-if="v.isCurrent" class="text-[11px] text-ok flex items-center gap-1 shrink-0">
-                <Star :stroke-width="2" class="w-3 h-3" /> 当前
-              </span>
-            </button>
+                <div class="flex items-center gap-3 shrink-0">
+                  <span class="text-[11px] text-paper-faint/70 font-mono whitespace-nowrap">{{ versionMeta(v) }}</span>
+                  <span v-if="v.isCurrent" class="text-[11px] text-ok flex items-center gap-1 shrink-0">
+                    <Star class="icon-emph w-3 h-3" /> 当前
+                  </span>
+                </div>
+              </button>
             <p
               v-if="filtered.length === 0"
               key="empty"
@@ -367,6 +489,7 @@ onMounted(() => loadVersions(true));
               无匹配版本
             </p>
           </TransitionGroup>
+          </div>
         </div>
       </div>
     </div>
@@ -398,36 +521,37 @@ onMounted(() => loadVersions(true));
   padding: 0 1rem;
   border-radius: 9999px;
   font-size: 13px;
-  color: rgb(255 255 255 / 0.85);
-  background: rgba(0, 0, 0, 0.22);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: rgb(var(--c-paper) / 0.85);
+  background: rgb(var(--c-void) / 0.25);
+  border: 1px solid rgb(var(--c-paper) / 0.18);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   transition: border-color 0.3s cubic-bezier(0.16, 1, 0.3, 1),
     background-color 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .version-select-trigger:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.3);
+  background: rgb(var(--c-paper) / 0.04);
+  border-color: rgb(var(--c-paper) / 0.3);
 }
 .version-select-trigger:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 .version-select-open {
-  border-color: rgba(175, 221, 255, 0.5);
-  background: rgba(0, 0, 0, 0.35);
+  border-color: rgb(var(--accent) / 0.5);
+  background: rgb(var(--c-void) / 0.4);
 }
 
 .version-select-dropdown {
   position: absolute;
   top: calc(100% + 6px);
-  left: 6px;
-  right: 6px;
+  left: 0;
+  right: 0;
+  width: 100%;
   z-index: 50;
   border-radius: 16px;
-  background: rgba(0, 0, 0, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgb(var(--c-void) / 0.85);
+  border: 1px solid rgb(var(--c-paper) / 0.12);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 24px 50px -16px rgba(0, 0, 0, 0.6);
@@ -445,20 +569,52 @@ onMounted(() => loadVersions(true));
   margin: 2px 0;
   border-radius: 14px;
   text-align: left;
-  color: rgb(255 255 255 / 0.75);
+  color: rgb(var(--c-paper) / 0.75);
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 .version-select-option:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: rgb(255 255 255 / 0.95);
+  background: rgb(var(--c-paper) / 0.06);
+  color: rgb(var(--c-paper) / 0.95);
 }
 .version-select-active {
-  background: rgba(255, 255, 255, 0.12);
-  color: rgb(255 255 255 / 0.95);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgb(var(--c-paper) / 0.12);
+  color: rgb(var(--c-paper) / 0.95);
+  border: 1px solid rgb(var(--c-paper) / 0.2);
 }
 .version-select-idle {
   border: 1px solid transparent;
+}
+
+/* 浅色主题下版本选择下拉增强可读性 */
+:root.light .version-select-trigger {
+  background: rgba(0, 0, 0, 0.06);
+  border-color: rgba(0, 0, 0, 0.2);
+  color: rgb(var(--c-paper));
+}
+:root.light .version-select-trigger:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.09);
+  border-color: rgba(0, 0, 0, 0.3);
+}
+:root.light .version-select-open {
+  background: rgba(0, 0, 0, 0.09);
+  border-color: rgb(var(--c-paper) / 0.35);
+}
+:root.light .version-select-dropdown {
+  background: rgb(var(--c-ink-900));
+  border-color: rgba(0, 0, 0, 0.12);
+  box-shadow: 0 24px 50px -16px rgba(0, 0, 0, 0.2);
+}
+:root.light .version-select-option {
+  color: rgb(var(--c-paper) / 0.75);
+}
+:root.light .version-select-option:hover {
+  background: rgba(0, 0, 0, 0.05);
+  color: rgb(var(--c-paper));
+}
+:root.light .version-select-active {
+  background: rgba(0, 0, 0, 0.1);
+  border-color: rgba(0, 0, 0, 0.22);
+  color: rgb(var(--c-paper));
 }
 
 .dropdown-enter-active,

@@ -56,7 +56,7 @@ const stageFooters = [
 // LUMEN 同款折线连线：先水平/垂直，再斜向连接标签与方块
 const connectors = [
   { delay: 1500, points: [
-    { x: '6%', y: '42%' }, { x: '12%', y: '42%' }, { x: '12%', y: '48%' }
+    { x: 6, y: 42 }, { x: 12, y: 42 }, { x: 12, y: 48 }
   ]},
 ];
 
@@ -191,7 +191,7 @@ async function refresh() {
     <!-- app-drag：无边框窗口拖拽区；内部交互元素 app-no-drag 恢复点击 -->
     <header class="sticky top-0 z-30 px-4 pt-3 app-drag">
       <div
-        class="animate-fade-up mx-auto max-w-6xl px-2 py-2 flex items-center justify-between gap-3"
+        class="animate-fade-up mx-auto max-w-6xl px-2 py-2 grid grid-cols-[1fr_auto_1fr] items-center gap-3"
       >
         <!-- Logo（floria 原版）：w-10 h-10 rounded-full bg-white text-black -->
         <div class="flex items-center gap-3 pl-1 pr-3 shrink-0 app-no-drag cursor-pointer">
@@ -215,8 +215,8 @@ async function refresh() {
             class="group flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium transition-all duration-300 cursor-pointer"
             :class="
               store.currentPage === item.id
-                ? 'bg-paper text-void shadow-[0_2px_12px_-2px_rgba(0,0,0,0.3)]'
-                : 'text-paper-dim hover:text-paper hover:bg-white/10'
+                ? 'bg-paper text-void shadow-[0_2px_12px_-2px_rgba(0,0,0,0.18)] dark:shadow-[0_2px_12px_-2px_rgba(0,0,0,0.3)]'
+                : 'text-paper-dim hover:text-paper hover:bg-black/5 dark:hover:bg-white/10'
             "
           >
             <component
@@ -228,39 +228,42 @@ async function refresh() {
           </button>
         </nav>
 
-        <!-- 右侧控制 -->
-        <div class="flex items-center gap-0.5 pr-1 shrink-0 app-no-drag">
-          <button
-            @click="store.toggleTheme()"
-            class="w-9 h-9 rounded-full flex items-center justify-center text-paper-dim hover:bg-white/10 hover:text-paper transition-colors duration-200 active:scale-95 cursor-pointer"
-            :title="store.theme === 'dark' ? '切换到浅色' : '切换到深色'"
-          >
-            <Moon v-if="store.theme === 'dark'" :stroke-width="1.5" class="w-4 h-4" />
-            <Sun v-else :stroke-width="1.5" class="w-4 h-4" />
-          </button>
-          <button
-            @click="winControl('minimize')"
-            class="w-9 h-9 rounded-full flex items-center justify-center text-paper-dim hover:bg-white/10 hover:text-paper transition-colors duration-200 active:scale-95 cursor-pointer"
-            title="最小化"
-          >
-            <Minus :stroke-width="1.5" class="w-4 h-4" />
-          </button>
-          <button
-            @click="toggleMaximize()"
-            class="w-9 h-9 rounded-full flex items-center justify-center text-paper-dim hover:bg-white/10 hover:text-paper transition-colors duration-200 active:scale-95 cursor-pointer"
-            :title="store.isMaximized ? '向下还原' : '最大化'"
-          >
-            <Minimize2 v-if="store.isMaximized" :stroke-width="1.5" class="w-4 h-4" />
-            <Maximize v-else :stroke-width="1.5" class="w-4 h-4" />
-          </button>
-          <button
-            @click="winControl('close')"
-            class="w-9 h-9 rounded-full flex items-center justify-center text-paper-dim hover:bg-bad/20 hover:text-bad transition-colors duration-200 active:scale-95 cursor-pointer"
-            title="关闭"
-          >
-            <X :stroke-width="1.5" class="w-4 h-4" />
-          </button>
-        </div>
+        <!-- 右侧占位：与左侧 logo 区域视觉等重，确保 nav 在窗口水平正中央 -->
+        <div class="w-[120px] shrink-0 justify-self-end"></div>
+      </div>
+
+      <!-- 右侧控制：固定贴窗口右上角（主题切换 + 窗口三键，符合 Windows 软件操作习惯） -->
+      <div class="fixed top-1.5 right-2 z-40 flex items-center gap-1 pr-1 app-no-drag">
+        <button
+          @click="store.toggleTheme()"
+          class="w-9 h-9 rounded-full flex items-center justify-center text-paper-dim hover:bg-black/5 dark:hover:bg-white/10 hover:text-paper transition-colors duration-200 active:scale-95 cursor-pointer"
+          :title="store.theme === 'dark' ? '切换到浅色' : '切换到深色'"
+        >
+          <Moon v-if="store.theme === 'dark'" :stroke-width="1.5" class="w-4 h-4" />
+          <Sun v-else :stroke-width="1.5" class="w-4 h-4" />
+        </button>
+        <button
+          @click="winControl('minimize')"
+          class="w-9 h-9 rounded-full flex items-center justify-center text-paper-dim hover:bg-black/5 dark:hover:bg-white/10 hover:text-paper transition-colors duration-200 active:scale-95 cursor-pointer"
+          title="最小化"
+        >
+          <Minus :stroke-width="1.5" class="w-4 h-4" />
+        </button>
+        <button
+          @click="toggleMaximize()"
+          class="w-9 h-9 rounded-full flex items-center justify-center text-paper-dim hover:bg-black/5 dark:hover:bg-white/10 hover:text-paper transition-colors duration-200 active:scale-95 cursor-pointer"
+          :title="store.isMaximized ? '向下还原' : '最大化'"
+        >
+          <Minimize2 v-if="store.isMaximized" :stroke-width="1.5" class="w-4 h-4" />
+          <Maximize v-else :stroke-width="1.5" class="w-4 h-4" />
+        </button>
+        <button
+          @click="winControl('close')"
+          class="w-9 h-9 rounded-full flex items-center justify-center text-paper-dim hover:bg-bad/20 hover:text-bad transition-colors duration-200 active:scale-95 cursor-pointer"
+          title="关闭"
+        >
+          <X :stroke-width="1.5" class="w-4 h-4" />
+        </button>
       </div>
     </header>
 

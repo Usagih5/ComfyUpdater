@@ -23,14 +23,15 @@ function launchGPU() {
         </span>
       </div>
 
-      <span class="hidden sm:block w-px h-4 bg-white/10"></span>
+      <span class="hidden sm:block w-px h-4 bg-black/10 dark:bg-white/10"></span>
 
       <div class="flex items-center gap-2 shrink-0">
         <span class="text-paper-faint">torch</span>
         <span class="text-paper-dim font-mono">{{ store.status?.torchVersion || "—" }}</span>
       </div>
 
-      <span class="hidden sm:block w-px h-4 bg-white/10"></span>
+      <span class="hidden sm:block w-px h-4 bg-black/10 dark:bg-white/10"></span>
+
 
       <div class="flex items-center gap-2 shrink-0 min-w-0">
         <span class="text-paper-faint shrink-0">目录</span>
