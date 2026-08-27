@@ -137,23 +137,23 @@ onUnmounted(() => {
         <div class="bg-glow -right-24 -top-24 w-96 h-96"></div>
         <div class="relative flex flex-col lg:flex-row gap-6 lg:gap-10 items-start lg:items-center">
           <!-- 左侧：标题与操作 -->
-          <div class="lg:w-7/12 flex flex-col justify-center">
-            <span class="eyebrow w-fit" v-reveal="{ variant: 'fade', delay: 40 }">ComfyUI 安全更新中枢</span>
+          <div class="lg:w-7/12 flex flex-col justify-center hero-reveal">
+            <span class="eyebrow w-fit">ComfyUI 安全更新中枢</span>
             <h1
               class="text-[30px] sm:text-[42px] font-bold text-paper mt-4 mb-5 tracking-tighter leading-[0.92] text-balance"
-              v-reveal="{ y: 30, delay: 110 }"
+              
             >
               升级前自动备份<br />
               <span class="display">失败自动回滚.</span>
             </h1>
             <p
               class="text-paper-dim text-[13px] mt-4 max-w-[60ch]"
-              v-reveal="{ y: 22, delay: 200 }"
+              
             >
               针对官方便携版 ComfyUI 的图形化管理器：探测环境、切换版本、整目录备份与一键还原。
             </p>
 
-            <div class="flex flex-wrap items-center gap-3 mt-5" v-reveal="{ y: 20, delay: 290 }">
+            <div class="flex flex-wrap items-center gap-3 mt-5">
               <button
                 @click="launchGPU"
                 class="group btn-solid h-12 px-7 text-[14px]"
@@ -264,7 +264,7 @@ onUnmounted(() => {
 
     <!-- 状态 Bento（floria 式错落：md 下第二张下移，滚动滑入） -->
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-      <div class="bezel-shell sm:col-span-1 relative" v-reveal="{ y: 24 }">
+      <div class="bezel-shell sm:col-span-1 relative" v-reveal>
         <div class="bezel-core p-5">
           <div class="lumen-tag"><span class="lumen-tag-line" /><span class="lumen-tag-text">[ VERSION_NODE ]</span></div>
           <div class="flex items-center gap-2 text-paper-faint mb-3">
@@ -281,7 +281,7 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="bezel-shell sm:col-span-1 sm:mt-6 relative" v-reveal="{ y: 24, delay: 90 }">
+      <div class="bezel-shell sm:col-span-1 sm:mt-6 relative" v-reveal>
         <div class="bezel-core p-5">
           <div class="lumen-tag"><span class="lumen-tag-line" /><span class="lumen-tag-text">[ RUNTIME_NODE ]</span></div>
           <div class="flex items-center gap-2 text-paper-faint mb-3">
@@ -298,7 +298,7 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="bezel-shell sm:col-span-1 sm:mt-12 relative" v-reveal="{ y: 24, delay: 180 }">
+      <div class="bezel-shell sm:col-span-1 sm:mt-12 relative" v-reveal>
         <div class="bezel-core p-5">
           <div class="lumen-tag"><span class="lumen-tag-line" /><span class="lumen-tag-text">[ BACKUP_VAULT ]</span></div>
           <div class="flex items-center gap-2 text-paper-faint mb-3">
@@ -381,7 +381,7 @@ onUnmounted(() => {
 }
 .terminal-animate {
   opacity: 0;
-  animation: terminalFade 0.9s cubic-bezier(0.33, 0, 0.1, 1) 0.16s both;
+  animation: terminalFade 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.16s both;
 }
 @keyframes terminalFade {
   0% {
@@ -396,9 +396,12 @@ onUnmounted(() => {
 }
 .terminal-node {
   transform-origin: center;
-  /* 改为纯淡入，去掉 scale 回弹，避免「跳动抖动」观感 */
+  /* 纯淡入，无 scale 回弹。结束态 opacity:1 由 both 锁定。 */
   animation: nodeFadeIn 1s cubic-bezier(0.16, 1, 0.3, 1) 0.35s both;
-  transition: opacity 0.45s ease;
+  /* 注意：不要给 opacity 加 transition —— 上方 animation 的 both fill 已把 opacity
+     锁在 1，「重新检测变暗」若再用 opacity 会被锁死/与 animation 拉扯，表现为
+     「来回卡顿」。变暗改用 filter:brightness（见 .is-dim），与本 animation 无冲突。 */
+  transition: filter 0.3s ease;
 }
 @keyframes nodeFadeIn {
   0% {
@@ -408,9 +411,11 @@ onUnmounted(() => {
     opacity: 1;
   }
 }
-/* 重新检测时整块变暗，提示数据待刷新 */
+/* 重新检测时整块变暗，提示数据待刷新。
+   用 filter:brightness 而非 opacity —— 避开与 nodeFadeIn 的 opacity 锁冲突，
+   杜绝 opacity 在 1 与 0.45 之间被动画/transition 拉扯导致的「来回卡顿」。 */
 .terminal-node.is-dim {
-  opacity: 0.45;
+  filter: brightness(0.55) saturate(0.92);
 }
 .terminal-detecting {
   display: flex;

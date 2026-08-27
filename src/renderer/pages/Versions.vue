@@ -426,7 +426,7 @@ onUnmounted(() => {
       </div>
 
       <!-- 版本列表卡（宽 3） -->
-      <div class="bezel-shell lg:col-span-3" v-reveal="{ y: 24, delay: 100 }">
+      <div class="bezel-shell lg:col-span-3" v-reveal>
         <div class="bezel-core p-6">
           <div class="relative w-full mb-4">
             <Search
@@ -463,7 +463,6 @@ onUnmounted(() => {
                 v-for="(v, i) in filtered"
                 :key="v.tag"
                 :ref="(el) => setItemRef(v.tag, el)"
-                :style="{ transitionDelay: store.busy ? `${Math.min(i, 12) * 24}ms` : '0ms' }"
                 @click="selected = v.tag"
                 class="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-left transition-colors duration-200 cursor-pointer border version-item"
                 :class="selected === v.tag ? 'version-selected' : 'version-idle'"
@@ -627,29 +626,27 @@ onUnmounted(() => {
   transform: translateY(-6px);
 }
 
-/* 版本列表项进入动画（首页 v-reveal 同款缓动，错峰淡入避免闪烁） */
-.version-item {
-  opacity: 0;
-  transform: translateY(14px);
-  animation: version-item-in 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-@keyframes version-item-in {
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-.version-list-enter-active,
+/* 版本列表项：不再加任何入场动画。
+   之前在 .version-item 上做逐条 transform 上浮，会和它外层 bezel-shell 的
+   v-reveal（整卡上浮 + 淡入）双重 transform/opacity 叠加 → 抖动。
+   “卡片上浮”的感觉已由外层 bezel-shell 的 v-reveal 统一负责（整块一次上浮），
+   这里让条目保持静态，避免两层动画打架。仅保留 leave（筛选删条目时淡出）。 */
 .version-list-leave-active {
   transition: opacity 0.3s ease, transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  position: absolute;
+  width: calc(100% - 0.25rem);
 }
-.version-list-enter-from,
 .version-list-leave-to {
   opacity: 0;
   transform: translateY(10px);
 }
 .version-list-leave-active {
+  transition: opacity 0.3s ease, transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   position: absolute;
   width: calc(100% - 0.25rem);
+}
+.version-list-leave-to {
+  opacity: 0;
+  transform: translateY(10px);
 }
 </style>

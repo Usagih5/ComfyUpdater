@@ -28,10 +28,21 @@ export const vReveal: Directive<HTMLElement, RevealOpts | undefined> = {
     const o = binding.value || {};
     // 默认 up：LUMEN 同款 fade-up 风格（轻微上移滑入），自然不突兀
     const variant = o.variant ?? "up";
-    const delay = Math.min(o.delay ?? 0, 180);
+    // 错峰上限收敛到 80ms：过大的错峰（原 180ms，配合页面各处 40~290ms 的调用值）
+    // 会让元素在不同时间点「一个一个蹦出」，视觉上杂乱、一顿一顿。
+    // 收敛后所有元素几乎同步轻轻浮入（floria 式丝滑），消除错峰抖动。
+    const delay = Math.min(o.delay ?? 0, 80);
 
     // 减少动态效果：直接显示，不添加动画类
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      return;
+    }
+
+    // 页面级淡入模式：元素位于带 .page-fade-only / .page-fade-float 的容器内时，
+    // 淡入完全交给外层 .page 的单一 opacity 过渡，本指令不再叠加自身的
+    // opacity 0→1 动画。否则两层 opacity 曲线相乘会产生忽明忽暗的“闪烁”。
+    // （KeepAlive 第二次切回时也不会出现里外层表现不一致）
+    if (el.closest(".page-fade-only, .page-fade-float")) {
       return;
     }
 

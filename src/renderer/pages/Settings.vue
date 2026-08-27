@@ -58,8 +58,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="py-6 space-y-5 w-full max-w-6xl mx-auto">
-    <div v-reveal="{ y: 16 }">
+  <div class="py-6 space-y-5 w-full max-w-6xl mx-auto page-fade-float">
+    <div>
       <h1 class="text-[26px] font-bold text-paper tracking-tight">
         设<span class="display">置</span>
       </h1>
@@ -67,7 +67,7 @@ onMounted(() => {
     </div>
 
     <!-- 目录 -->
-    <div class="bezel-shell" v-reveal>
+    <div class="bezel-shell">
       <div class="bezel-core p-6 space-y-3">
         <div class="flex items-center justify-between">
           <label class="text-[11px] uppercase tracking-[0.18em] text-paper-faint">ComfyUI 根目录</label>
@@ -112,7 +112,7 @@ onMounted(() => {
     </div>
 
     <!-- 代理 -->
-    <div class="bezel-shell" v-reveal="{ y: 20 }">
+    <div class="bezel-shell">
       <div class="bezel-core p-6 space-y-4">
         <label class="text-[11px] uppercase tracking-[0.18em] text-paper-faint"
           >代理（用于访问 GitHub）</label
@@ -135,7 +135,7 @@ onMounted(() => {
     </div>
 
     <!-- 窗口尺寸 -->
-    <div class="bezel-shell" v-reveal="{ y: 20, delay: 40 }">
+    <div class="bezel-shell">
       <div class="bezel-core p-6 space-y-4">
         <div class="flex items-center gap-2 text-paper-faint">
           <Monitor :stroke-width="1.5" class="w-4 h-4 text-paper" />
@@ -167,7 +167,7 @@ onMounted(() => {
     </div>
 
     <!-- 环境自检 -->
-    <div class="bezel-shell" v-reveal="{ y: 20, delay: 80 }">
+    <div class="bezel-shell">
       <div class="bezel-core p-6 space-y-3">
         <label class="text-[11px] uppercase tracking-[0.18em] text-paper-faint">环境自检</label>
         <div v-if="store.detect" class="space-y-2.5 text-[13px]">
@@ -210,7 +210,7 @@ onMounted(() => {
       </div>
     </div>
 
-    <div class="flex justify-center" v-reveal="{ y: 16, delay: 120 }">
+    <div class="flex justify-center">
       <button
         @click="save"
         class="btn-solid h-12 px-8 text-[14px]"

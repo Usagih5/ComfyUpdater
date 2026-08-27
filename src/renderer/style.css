@@ -654,7 +654,45 @@
 .reveal-anim.reveal-left   { animation-name: reveal-left; }
 .reveal-anim.reveal-right  { animation-name: reveal-right; }
 .reveal-anim.reveal-scale  { animation-name: reveal-scale; }
-.reveal-anim.reveal-fade   { animation-name: reveal-fade; }
+/* 版本页专属：让外层 .page 不再做 opacity 淡入（瞬切），整页淡入完全交给
+   右侧版本列表项自己的 .version-item-in 动画（0.45s opacity+translateY）。
+   否则两层 opacity 相乘会出现“忽然一亮”的抖动。
+   （reveal 指令不识别本类，左侧卡片原有的 v-reveal 入场不受影响。） */
+.page-self-fade.page-enter-active {
+  transition: none;
+}
+.page-self-fade.page-enter-from {
+  opacity: 1;
+  transform: none;
+}
+
+/* 截图那块（概览页左侧标题区）专属入场：在上层 .page 整体慢淡入的基础上，
+   单独再叠加一层“上浮 + 淡入”（仿版本页观感）。两层 opacity 都从 0 单调增到 1，
+   乘积仍单调增，不会忽明忽暗地闪；transform 结束态清回 none，中文文字保持锐利。 */
+@keyframes heroRise {
+  from { opacity: 0; transform: translateY(18px); }
+  to   { opacity: 1; transform: none; }
+}
+.hero-reveal {
+  animation: heroRise 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* 设置 / 说明页专属入场（作用于带 .page-fade-float 的页面根，即这两页）：
+   · 单层动画：仅这一层 opacity + transform 过渡，不与其他动画叠加，故不会忽明忽暗地“闪”；
+   · 位移 28px、时长 1.1s、强 ease-out，让切入更有“浮动滑入”的存在感且自然不抖；
+   · 注意：.page-enter-* 是 Vue 运行时加的类，必须放全局（不能 scoped），否则匹配不到。 */
+.page-fade-float.page-enter-active {
+  transition: opacity 1.1s cubic-bezier(0.16, 1, 0.3, 1),
+              transform 1.1s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.page-fade-float.page-enter-from {
+  opacity: 0;
+  transform: translateY(28px);
+}
+/* transform 结束态清回 none：元素退出合成层，中文文字恢复亚像素清晰 */
+.page-fade-float.page-enter-to {
+  transform: none;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .reveal-anim {

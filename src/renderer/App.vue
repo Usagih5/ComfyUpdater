@@ -312,16 +312,17 @@ watch(() => store.backups, (v) => { if (v) store.backupsReady = true; });
 <style scoped>
 /* 页面切换衔接（对齐 LUMEN 的自然观感）：
    · 旧页瞬间离场（不淡出、不黑屏），避免 opacity:0→0 的"闪一下"；
-   · 新页只做纯淡入（去掉 translateY 位移），不再整体下沉回弹，避免抖动感；
-   · 时长 0.45s + 强 ease-out(cubic-bezier(0.16,1,0.3,1))，柔和自然淡入。 */
+   · 默认新页只做纯淡入（去掉 translateY 位移），不再整体下沉回弹，避免抖动感；
+   · 时长 0.6s + 强 ease-out(cubic-bezier(0.16,1,0.3,1))，柔和自然淡入。 */
 .page-leave-active {
   transition: none;
 }
 .page-enter-active {
-  transition: opacity 1s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 0.6s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .page-enter-from {
   opacity: 0;
 }
+/* 设置 / 说明页的专属入场过渡见 style.css（全局，避免 scoped 哈希匹配失效） */
 </style>
 
