@@ -60,6 +60,30 @@ export const store = reactive({
   clearLogs() {
     this.logs = [];
   },
+
+  // 操作进度（备份/还原/升级共用）：active=false 时前端隐藏进度条
+  progress: {
+    active: false,
+    percent: 0,
+    label: "",
+  },
+  setProgress(percent: number, label: string) {
+    this.progress.active = true;
+    this.progress.percent = Math.max(0, Math.min(100, percent));
+    if (label) this.progress.label = label;
+  },
+  // 进度结束：先停在 100% 停留 1.2s 再隐藏，避免一闪而过根本看不到完成态
+  finishProgress() {
+    this.progress.percent = 100;
+    setTimeout(() => {
+      this.progress.active = false;
+    }, 1200);
+  },
+  resetProgress() {
+    this.progress.active = false;
+    this.progress.percent = 0;
+    this.progress.label = "";
+  },
 });
 
 export function applyTheme(t: Theme) {

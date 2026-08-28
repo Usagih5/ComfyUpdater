@@ -11,11 +11,19 @@ import * as system from "../core/system.js";
 import { LogFn } from "../core/env.js";
 
 let manualBackupController: AbortController | null = null;
+// 升级内嵌备份的控制器：让升级过程中的备份也能被"中止"优雅中断
+// （此前 update 调用 createBackup 时不传 signal，中止只能靠 kill 子进程，
+//   走的是"备份失败"分支而非"已中止"分支，语义与清理路径都不对）
+let updateController: AbortController | null = null;
 
 // 从本地持久化文件加载设置
 let currentSettings: AppSettings = settings.loadSettings();
 
 const logSubscribers = new Map<string, LogFn>();
+
+// 进度订阅：与日志分离，用独立通道推送「百分比 + 阶段描述」，
+// 避免进度刷新把日志列表刷爆（日志有 500 条上限且会持续滚动）。
+const progressSubscribers = new Map<string, (percent: number, label: string) => void>();
 
 // 探测结果缓存 + 并发去重：多页面同时 refresh 只真正执行一次探测
 let detectCache: { at: number; data: DetectResult } | null = null;
@@ -63,6 +71,14 @@ function invalidateDetectCache(): void {
 
 function makeLogger(channelId: string): LogFn {
   return (level, text) => {
+    // progress 是伪级别：不进日志，走独立的进度通道
+    if (level === "progress") {
+      const sep = text.indexOf("|");
+      const percent = sep >= 0 ? Number(text.slice(0, sep)) : Number(text);
+      const label = sep >= 0 ? text.slice(sep + 1) : "";
+      progressSubscribers.get(channelId)?.(Number.isFinite(percent) ? percent : 0, label);
+      return;
+    }
     const entry: LogEntry = {
       time: new Date().toLocaleTimeString("zh-CN", { hour12: false }),
       level,
@@ -70,6 +86,12 @@ function makeLogger(channelId: string): LogFn {
     };
     logSubscribers.get(channelId)?.(level, JSON.stringify(entry));
   };
+}
+
+// 清理某频道的日志与进度订阅
+function clearChannel(channelId: string): void {
+  logSubscribers.delete(channelId);
+  progressSubscribers.delete(channelId);
 }
 
 export function registerHandlers(): void {
@@ -106,7 +128,7 @@ export function registerHandlers(): void {
       log("error", `初始化失败: ${err?.message || err}`);
       return { success: false, message: err?.message || "初始化失败" };
     } finally {
-      logSubscribers.delete("init-git");
+      clearChannel("init-git");
     }
   });
 
@@ -158,6 +180,18 @@ export function registerHandlers(): void {
     logSubscribers.delete(channelId);
   });
 
+  // 进度订阅（与日志同频道名，走独立的 progress: 通道）
+  ipcMain.on("subscribeProgress", (e, channelId: string) => {
+    progressSubscribers.set(channelId, (percent, label) => {
+      if (e.sender && !e.sender.isDestroyed()) {
+        e.sender.send(`progress:${channelId}`, { percent, label });
+      }
+    });
+  });
+  ipcMain.on("unsubscribeProgress", (_e, channelId: string) => {
+    progressSubscribers.delete(channelId);
+  });
+
   // 升级编排（原子化 + 失败兜底）
   ipcMain.handle(
     "update",
@@ -167,41 +201,78 @@ export function registerHandlers(): void {
     ): Promise<{ success: boolean; message: string }> => {
       const log = makeLogger("update");
       const s = currentSettings;
+      updateController?.abort();
+      updateController = new AbortController();
+      const signal = updateController.signal;
+
+      // before / backupId 必须声明在 try 之外：catch 块的回滚逻辑依赖它们。
+      // 若声明在 try 内，一旦步骤0自身就失败（如 git 不可用），回滚代码将
+      // 连"升级前是什么版本"都拿不到，也就无从回滚。
+      let before: { tag: string; commit: string } | null = null;
+      let backupId: string | null = null;
+
       try {
         log("info", `=== 开始升级到 ${opts.target} ===`);
 
         // 步骤0：记录原状态（兜底用）
-        const before = await git.currentRef(s);
+        // 注意：回滚只能用 before.commit，不能用 before.tag ——
+        // currentRef() 在 HEAD 不正落在 tag 上时返回 "v0.22.0 (+83)" 这类
+        // 展示用格式，并非合法 git rev，拿它 checkout 必然失败。
+        before = await git.currentRef(s);
         log("info", `当前版本: ${before.tag} (${before.commit.slice(0, 8)})`);
 
-        // 步骤1：整目录备份
-        let backupId: string | null = null;
+        log("progress", "4|步骤0/4 记录当前版本");
+
+        // 步骤1：整目录备份（耗时大头，约占整体进度 70%）
         if (opts.fullBackup) {
           log("info", "步骤1/4: 整目录备份...");
+          log("progress", "5|步骤1/4 准备备份");
           const torch = await pip.detectTorch(s);
+          // 备份内部上报的是自身 0~100，这里映射到全局的 5~75
+          const backupLog: LogFn = (level, text) => {
+            if (level === "progress") {
+              const sep = text.indexOf("|");
+              const pct = Number(sep >= 0 ? text.slice(0, sep) : text);
+              const label = sep >= 0 ? text.slice(sep + 1) : "";
+              const mapped = 5 + (Number.isFinite(pct) ? pct : 0) * 0.7;
+              log("progress", `${mapped.toFixed(0)}|步骤1/4 ${label}`);
+              return;
+            }
+            log(level, text);
+          };
           const manifest: BackupManifest = await backup.createBackup(
             s,
             before.tag,
             before.commit,
             torch,
-            log
+            backupLog,
+            signal
           );
           backupId = manifest.id;
           log("info", `备份完成: ${backupId}`);
         } else {
-          log("info", "步骤1/4: 跳过整目录备份（轻量模式）");
+          // 轻量模式：不拷贝文件，但必须登记一条 git-only 备份，
+          // 否则后续步骤失败时没有任何可回滚的依据。
+          log("info", "步骤1/4: 轻量备份（仅登记版本，不拷贝文件）");
+          log("progress", "75|步骤1/4 轻量备份");
+          const torch = await pip.detectTorch(s);
+          backupId = backup.createGitOnlyBackup(s, before.tag, before.commit, torch);
+          log("info", `轻量备份已登记: ${backupId}`);
         }
 
         // 步骤2：pip freeze 快照
+        log("progress", "76|步骤2/4 记录依赖快照");
         log("info", "步骤2/4: 记录依赖快照...");
         const snapPath = `${backup.backupRoot(s.rootDir)}/_last_freeze.txt`;
         await pip.freezeSnapshot(s, snapPath, log);
 
         // 步骤3：git 切换
+        log("progress", "81|步骤3/4 切换版本");
         log("info", `步骤3/4: 切换到 ${opts.target} ...`);
         await git.switchTo(s, opts.target, log);
 
         // 步骤4：依赖更新
+        log("progress", "90|步骤4/4 更新依赖");
         if (opts.withDeps) {
           log("info", "步骤4/4: 更新 Python 依赖...");
           await pip.installRequirements(s, log);
@@ -209,29 +280,50 @@ export function registerHandlers(): void {
           log("info", "步骤4/4: 跳过依赖更新（仅代码）");
         }
 
+        log("progress", "100|升级完成");
         log("info", `=== 升级完成: ${opts.target} ===`);
         invalidateDetectCache(); // 版本/依赖可能变化
         return { success: true, message: `已升级到 ${opts.target}` };
       } catch (err: any) {
         log("error", `升级失败: ${err?.message || err}`);
-        // 兜底回滚
         log("warn", "开始兜底回滚...");
+
+        // 回滚代码：必须回到升级前的精确 commit（不是 master，也不是 before.tag）。
+        // 用 checkoutRef 而非 switchTo —— 回滚不应再 stash，否则升级残留改动会压栈。
+        const rollbackRef = before?.commit || before?.tag || "";
         try {
-          await git.switchTo(s, "master", log); // 回到 master（原 HEAD）
-          // 若有整目录备份则优先还原
-          if (opts.fullBackup) {
-            const manifests = backup.readManifests(s.rootDir);
-            if (manifests.length > 0) {
-              await backup.restoreBackup(s, manifests[0].id, log);
-            }
+          if (rollbackRef) {
+            log("info", `回滚代码到升级前: ${before?.tag || "?"} (${rollbackRef.slice(0, 8)})`);
+            // 回滚需要 clean：清掉升级过程残留的未跟踪文件
+            await git.checkoutRef(s, rollbackRef, log, { clean: true });
+          } else {
+            log("warn", "未能获取升级前版本信息，跳过代码回滚");
           }
-          log("warn", "已回滚到升级前状态");
         } catch (rerr: any) {
-          log("error", `回滚也失败: ${rerr?.message || rerr}`);
+          log("error", `代码回滚失败: ${rerr?.message || rerr}`);
         }
+
+        // 还原文件：独立于上面的 try，确保即使 git 回滚失败也仍尝试文件还原。
+        // 关键：只还原「本次」创建的备份（backupId）。此前这里读 manifests[0]，
+        // 一旦步骤1备份自身失败（backupId 为空）却存在旧备份，就会把旧备份覆盖回去，
+        // 造成数据损坏。
+        if (backupId) {
+          try {
+            log("info", `还原本次备份: ${backupId}`);
+            await backup.restoreBackup(s, backupId, log);
+            log("warn", "已回滚到升级前状态");
+          } catch (rerr: any) {
+            log("error", `备份还原失败: ${rerr?.message || rerr}`);
+          }
+        } else {
+          log("warn", "本次未创建成功任何备份，无法还原文件");
+        }
+
+        invalidateDetectCache();
         return { success: false, message: err?.message || "升级失败" };
       } finally {
-        logSubscribers.delete("update");
+        updateController = null;
+        clearChannel("update");
       }
     }
   );
@@ -251,7 +343,7 @@ export function registerHandlers(): void {
         log("error", `还原失败: ${err?.message || err}`);
         return { success: false, message: err?.message || "还原失败" };
       } finally {
-        logSubscribers.delete("restore");
+        clearChannel("restore");
       }
     }
   );
@@ -278,15 +370,23 @@ export function registerHandlers(): void {
       // zip 用户无 git，使用 manual 标记
     }
     const torch = await pip.detectTorch(s);
-    const manifest = await backup.createBackup(s, tag, commit, torch, log, manualBackupController.signal);
-    manualBackupController = null;
-    return manifest;
+    try {
+      const manifest = await backup.createBackup(s, tag, commit, torch, log, manualBackupController.signal);
+      return manifest;
+    } finally {
+      // 无论成功/失败/中止都要收尾：复位控制器并通知前端进度结束
+      manualBackupController = null;
+      log("progress", "100|");
+      clearChannel("manual-backup");
+    }
   });
 
   // 中止当前备份（清理未完成部分）
   ipcMain.handle("cancelBackup", (): { success: boolean } => {
     backup.cancelBackup();
     manualBackupController?.abort();
+    // 升级流程内嵌的备份同样可被中止
+    updateController?.abort();
     return { success: true };
   });
 

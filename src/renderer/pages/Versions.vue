@@ -4,7 +4,7 @@ import { store } from "../store";
 import type { VersionInfo } from "../../shared/types";
 import LogPanel from "../components/LogPanel.vue";
 import ProgressBar from "../components/ProgressBar.vue";
-import { invoke, subscribeLogs, onVersionSize } from "../composables/useApi";
+import { invoke, subscribeLogs, subscribeProgress, onVersionSize } from "../composables/useApi";
 import { Search, GitCommit, Star, Check, ArrowUpRight, RefreshCw, AlertTriangle, GitBranch, ChevronDown } from "lucide-vue-next";
 
 const props = defineProps<{ refresh: () => void }>();
@@ -15,6 +15,7 @@ const fullBackup = ref(true);
 const steps = ["整目录备份", "依赖快照", "切换版本", "更新依赖"];
 const currentStep = ref(-1);
 const unsub = ref<() => void>();
+const unsubProgress = ref<() => void>();
 const versionDropdownOpen = ref(false);
 const versionDropdownRef = ref<HTMLElement | null>(null);
 const versionListRef = ref<HTMLElement | null>(null);
@@ -109,6 +110,8 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener("click", onClickOutside);
   sizeUnsub?.();
+  unsubProgress.value?.();
+  store.resetProgress();
 });
 
 watch(
@@ -169,6 +172,10 @@ async function loadVersions(doFetch: boolean) {
   store.busy = true;
   currentStep.value = -1;
   unsub.value?.();
+  unsubProgress.value?.();
+  unsubProgress.value = subscribeProgress("update", (percent, label) => {
+    store.setProgress(percent, label);
+  });
   unsub.value = subscribeLogs("update", (level, raw) => {
     try {
       const entry = JSON.parse(raw);
@@ -223,6 +230,7 @@ async function doUpdate() {
   if (!selected.value || store.busy) return;
   store.busy = true;
   currentStep.value = 0;
+  store.resetProgress();
   store.pushLog({
     time: "",
     level: "info",
@@ -244,6 +252,7 @@ async function doUpdate() {
   } catch (e: any) {
     store.pushLog({ time: "", level: "error", text: `异常: ${e?.message || e}` });
   } finally {
+    store.finishProgress();
     store.busy = false;
   }
 }

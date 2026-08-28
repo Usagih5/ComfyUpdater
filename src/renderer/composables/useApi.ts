@@ -21,6 +21,15 @@ export function subscribeLogs(
   return api.subscribeLogs(channelId, cb);
 }
 
+export function subscribeProgress(
+  channelId: string,
+  cb: (percent: number, label: string) => void
+): () => void {
+  const api = getApi();
+  if (!api || typeof api.subscribeProgress !== "function") return () => {};
+  return api.subscribeProgress(channelId, cb);
+}
+
 export function onVersionSize(cb: (tag: string, bytes: number) => void): () => void {
   const api = getApi();
   if (!api || typeof api.onVersionSize !== "function") return () => {};

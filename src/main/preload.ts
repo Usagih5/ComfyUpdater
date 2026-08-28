@@ -33,6 +33,25 @@ const api = {
     };
   },
 
+  // 进度订阅（备份/还原/升级的阶段性百分比）
+  subscribeProgress: (
+    channelId: string,
+    cb: (percent: number, label: string) => void
+  ) => {
+    const listener = (
+      _e: IpcRendererEvent,
+      payload: { percent: number; label: string }
+    ) => {
+      cb(payload.percent, payload.label);
+    };
+    ipcRenderer.on(`progress:${channelId}`, listener);
+    ipcRenderer.send("subscribeProgress", channelId);
+    return () => {
+      ipcRenderer.send("unsubscribeProgress", channelId);
+      ipcRenderer.removeListener(`progress:${channelId}`, listener);
+    };
+  },
+
   // 版本大小异步补齐
   onVersionSize: (cb: (tag: string, bytes: number) => void) => {
     const listener = (_e: IpcRendererEvent, payload: { tag: string; bytes: number }) => {

@@ -2,7 +2,7 @@
 import { ref, onMounted } from "vue";
 import { store } from "../store";
 import LogPanel from "../components/LogPanel.vue";
-import { invoke, subscribeLogs } from "../composables/useApi";
+import { invoke, subscribeLogs, subscribeProgress } from "../composables/useApi";
 import { Archive, RotateCcw, Trash2, Clock, ArrowUpRight, Plus, XCircle } from "lucide-vue-next";
 
 const props = defineProps<{ refresh: () => void }>();
@@ -14,11 +14,15 @@ async function createBackup() {
   if (creating.value || busyId.value) return;
   creating.value = true;
   store.pushLog({ time: "", level: "info", text: ">>> 手动创建整目录备份" });
+  store.resetProgress();
   const unsub = subscribeLogs("manual-backup", (_, raw) => {
     try {
       const e = JSON.parse(raw);
       store.pushLog({ time: e.time, level: e.level, text: e.text });
     } catch {}
+  });
+  const unsubProgress = subscribeProgress("manual-backup", (percent, label) => {
+    store.setProgress(percent, label);
   });
   try {
     const manifest = await invoke("createManualBackup");
@@ -27,7 +31,9 @@ async function createBackup() {
   } catch (e: any) {
     store.pushLog({ time: "", level: "error", text: `手动备份失败: ${e?.message || e}` });
   } finally {
+    store.finishProgress();
     unsub();
+    unsubProgress();
     creating.value = false;
   }
 }
@@ -44,6 +50,7 @@ async function cancelBackup() {
   } catch (e: any) {
     store.pushLog({ time: "", level: "error", text: `中止异常: ${e?.message || e}` });
   } finally {
+    store.resetProgress();
     cancelling.value = false;
     creating.value = false;
   }
@@ -67,11 +74,15 @@ async function restore(id: string) {
   if (busyId.value) return;
   busyId.value = id;
   store.pushLog({ time: "", level: "info", text: `>>> 还原备份 ${id}` });
+  store.resetProgress();
   const unsub = subscribeLogs("restore", (_, raw) => {
     try {
       const e = JSON.parse(raw);
       store.pushLog({ time: e.time, level: e.level, text: e.text });
     } catch {}
+  });
+  const unsubProgress = subscribeProgress("restore", (percent, label) => {
+    store.setProgress(percent, label);
   });
   try {
     const res = await invoke("restoreBackup", id);
@@ -80,7 +91,9 @@ async function restore(id: string) {
   } catch (e: any) {
     store.pushLog({ time: "", level: "error", text: `异常: ${e?.message || e}` });
   } finally {
+    store.finishProgress();
     unsub();
+    unsubProgress();
     busyId.value = "";
   }
 }

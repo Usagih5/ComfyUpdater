@@ -186,6 +186,40 @@ export async function switchTo(settings: AppSettings, target: string, onLog: Log
   await runAsync("git", ["clean", "-fd"], { cwd: repo, env }, onLog);
 }
 
+// 精确切换到指定 ref（tag / 分支 / 完整 commit hash），用于回滚与还原。
+// 与 switchTo 的两点关键差异：
+// 1) 不做 stash —— 回滚时若再 stash，会把"升级留下的残留改动"压入 stash 栈，
+//    用户原始工作区改动被层层堆叠，再也回不来。
+// 2) 用 --force 强制覆盖 —— 回滚必须无视工作区的中间态改动，确保干净落到目标提交。
+//
+// 【为什么回滚必须传完整 commit 而不是 tag】
+// currentRef() 在 HEAD 不正落在 tag 上时，返回的是 git describe 压缩后的
+// 展示格式，形如 "v0.22.0 (+83)"（见该函数实现）。这并不是一个合法的 git rev，
+// 拿它执行 `git checkout` 必然失败。因此回滚一律使用 before.commit（完整 hash）。
+//
+// 【clean 选项：默认关闭是有意的】
+// 还原场景要保留用户自行放置的未跟踪文件（如自写节点脚本），故默认不 clean；
+// 仅升级回滚时显式开启，用于清除升级过程残留的未跟踪文件。
+// 注意：命令 checkout 本身就会删除「当前 HEAD 跟踪、但目标 commit 中不存在」
+// 的文件，因此残留的新版文件不依赖 clean 也能被清除。
+export async function checkoutRef(
+  settings: AppSettings,
+  ref: string,
+  onLog: LogFn,
+  opts: { clean?: boolean } = {}
+): Promise<void> {
+  await setProxy(settings, onLog);
+  const repo = gitDir(settings.rootDir);
+  const env = buildEnv(settings, repo);
+
+  const code = await runAsync("git", ["checkout", "--force", ref], { cwd: repo, env }, onLog);
+  if (code !== 0) throw new Error(`切换到 ${ref} 失败`);
+  if (opts.clean) {
+    // 数据目录已被 .gitignore 保护，不会被误删
+    await runAsync("git", ["clean", "-fd"], { cwd: repo, env }, onLog);
+  }
+}
+
 export async function isGitRepo(rootDir: string): Promise<boolean> {
   return existsSync(join(gitDir(rootDir), ".git"));
 }

@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync, readFileSync, rmSync, renameSync } from "fs";
-import { join, basename } from "path";
-import { execFileSync, spawn, ChildProcess } from "child_process";
+import { existsSync, mkdirSync, promises as fsPromises, writeFileSync, readFileSync, rmSync } from "fs";
+import { join } from "path";
+import { execFile, spawn, ChildProcess } from "child_process";
 import { AppSettings, BackupManifest } from "../../shared/types.js";
 import { LogFn } from "./env.js";
 import { pythonExe } from "./pip.js";
+import * as git from "./git.js";
 
 // 当前进行中的备份任务（用于中止时清理）
 let activeBackup: { child?: ChildProcess; cwd: string; id: string } | null = null;
@@ -16,19 +17,24 @@ export function backupRoot(rootDir: string): string {
 // 需要排除的数据目录（永不覆盖）
 export const EXCLUDE_DIRS = ["models", "output", "input", "custom_nodes", "user", ".git"];
 
-function find7z(): string {
+// 探测 7z 可执行文件（异步，避免 execFileSync 阻塞主进程事件循环）
+async function find7z(): Promise<string> {
   const candidates = [
     "7z",
     "C:\\Program Files\\7-Zip\\7z.exe",
     "C:\\Program Files (x86)\\7-Zip\\7z.exe",
   ];
   for (const c of candidates) {
-    try {
-      execFileSync(c, ["--help"], { stdio: "ignore" });
-      return c;
-    } catch {
-      /* try next */
-    }
+    const ok = await new Promise<boolean>((resolve) => {
+      try {
+        const child = spawn(c, ["--help"], { stdio: "ignore", windowsHide: true });
+        child.on("error", () => resolve(false));
+        child.on("close", (code) => resolve(code === 0));
+      } catch {
+        resolve(false);
+      }
+    });
+    if (ok) return c;
   }
   return "7z";
 }
@@ -53,14 +59,30 @@ function writeManifests(rootDir: string, list: BackupManifest[]): void {
   writeFileSync(manifestPath(rootDir), JSON.stringify(list, null, 2), "utf-8");
 }
 
-function dirSize(dir: string): number {
+// 递归统计目录大小（异步版本）。
+// 原实现用 readdirSync + statSync 同步递归，几万文件会长时间冻结主进程事件循环
+// （表现为界面卡死、日志不刷新）；改为异步可在统计期间让出事件循环。
+async function dirSize(dir: string): Promise<number> {
   let total = 0;
   if (!existsSync(dir)) return 0;
-  for (const entry of readdirSync(dir)) {
-    const p = join(dir, entry);
-    const st = statSync(p);
-    if (st.isDirectory()) total += dirSize(p);
-    else total += st.size;
+  let entries: import("fs").Dirent[];
+  try {
+    entries = await fsPromises.readdir(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const entry of entries) {
+    const p = join(dir, entry.name);
+    try {
+      if (entry.isDirectory()) {
+        total += await dirSize(p);
+      } else {
+        const st = await fsPromises.stat(p);
+        total += st.size;
+      }
+    } catch {
+      /* 跳过无权限/已删除的条目 */
+    }
   }
   return total;
 }
@@ -83,7 +105,7 @@ export async function createBackup(
 
   activeBackup = { cwd: dest, id };
 
-  const sevenZip = find7z();
+  const sevenZip = await find7z();
   const srcComfy = join(settings.rootDir, "ComfyUI");
   const srcPy = join(settings.rootDir, "python_embeded");
 
@@ -93,33 +115,94 @@ export async function createBackup(
     excludeArgs.push(`-xr!${d}`);
   }
 
+  // 报告进度的辅助方法：text 约定为 "百分比|阶段描述"
+  const progress = (percent: number, label: string) => {
+    onLog("progress", `${Math.max(0, Math.min(100, Math.round(percent)))}|${label}`);
+  };
+
   try {
-    // ComfyUI 代码
+    progress(0, "准备备份");
+
+    // ComfyUI 代码是备份的主体，缺失时直接明确报错（比 7z 的原始退出码更易定位）
+    if (!existsSync(srcComfy)) {
+      throw new Error(`未找到 ComfyUI 目录: ${srcComfy}`);
+    }
+
+    // ComfyUI 代码（阶段权重 0~30%）
+    // 纯源码，压缩率高，值得用 -mx3（快速压缩）；同时排除 __pycache__ 与 .pyc 缓存。
     if (signal?.aborted) throw new BackupAbortError();
     onLog("info", `备份 ComfyUI 代码 -> ${dest}/ComfyUI.7z`);
-    let code = await run7z(sevenZip, "a", [join(dest, "ComfyUI.7z"), srcComfy, ...excludeArgs], onLog, (c) => (activeBackup!.child = c));
+    let code = await run7z(
+      sevenZip,
+      "a",
+      [
+        join(dest, "ComfyUI.7z"),
+        srcComfy,
+        "-mx3",
+        "-bsp1",
+        ...excludeArgs,
+        "-xr!__pycache__",
+        "-xr!*.pyc",
+      ],
+      onLog,
+      (c) => (activeBackup!.child = c),
+      (p) => progress(p * 0.3, "备份 ComfyUI 代码")
+    );
     if (signal?.aborted) throw new BackupAbortError();
     if (code !== 0) throw new Error("ComfyUI 备份失败");
 
-    // python_embeded（site-packages 即依赖环境）
+    // python 依赖（阶段权重 30~95%）
+    // 【关键优化】site-packages 绝大部分是 torch/CUDA 的 .dll/.pyd/.lib —— 已压缩或不可压缩的
+    // 二进制。用默认 -mx5(LZMA2) 压它们只能跑 1~5MB/s 且几乎零压缩收益，是备份耗时十几分钟的元凶。
+    // 改用 -mx0（仅存储，不压缩）：速度接近磁盘顺序写（数百 MB/s），体积几乎不变。
     if (signal?.aborted) throw new BackupAbortError();
-    onLog("info", `备份 python 依赖 -> ${dest}/python_embeded.7z`);
-    code = await run7z(sevenZip, "a", [join(dest, "python_embeded.7z"), srcPy], onLog, (c) => (activeBackup!.child = c));
-    if (signal?.aborted) throw new BackupAbortError();
-    if (code !== 0) throw new Error("python 依赖备份失败");
+    if (!existsSync(srcPy)) {
+      // 目录不存在时 7z 会以非 0 退出，若直接判失败会导致整目录备份中断。
+      // 这里降级为跳过：备份仍产出 ComfyUI 代码，还原时按归档缺失处理。
+      onLog("warn", `未找到 ${srcPy}，跳过 python 依赖备份（还原时也将跳过该部分）`);
+      progress(95, "跳过 python 依赖");
+    } else {
+      progress(30, "备份 python 依赖");
+      onLog("info", `备份 python 依赖（存储模式，不压缩以提速） -> ${dest}/python_embeded.7z`);
+      code = await run7z(
+        sevenZip,
+        "a",
+        [
+          join(dest, "python_embeded.7z"),
+          srcPy,
+          "-mx0",
+          "-bsp1",
+          "-xr!__pycache__",
+          "-xr!*.pyc",
+        ],
+        onLog,
+        (c) => (activeBackup!.child = c),
+        (p) => progress(30 + p * 0.65, "备份 python 依赖")
+      );
+      if (signal?.aborted) throw new BackupAbortError();
+      if (code !== 0) throw new Error("python 依赖备份失败");
+    }
 
-    // pip 快照
+    // pip 快照（阶段权重 95~100%）
     const snapshotFile = join(dest, "pip_freeze.txt");
+    progress(95, "记录依赖快照");
     try {
-      const out = execFileSync(pythonExe(settings), ["-m", "pip", "freeze"], {
-        cwd: settings.rootDir,
-        env: process.env,
-      }).toString();
+      const out = await new Promise<string>((resolve, reject) => {
+        execFile(
+          pythonExe(settings),
+          ["-m", "pip", "freeze"],
+          { cwd: settings.rootDir, env: process.env, windowsHide: true, timeout: 60_000 },
+          (err, stdout) => (err ? reject(err) : resolve(String(stdout || "")))
+        );
+      });
       writeFileSync(snapshotFile, out, "utf-8");
     } catch (e: any) {
       onLog("warn", `pip freeze 快照失败: ${e?.message || e}`);
     }
     if (signal?.aborted) throw new BackupAbortError();
+
+    progress(97, "统计备份大小");
+    const sizeBytes = await dirSize(dest);
 
     const manifest: BackupManifest = {
       id,
@@ -128,13 +211,14 @@ export async function createBackup(
       comfyuiCommit: commit,
       torchVersion,
       pipSnapshotPath: "pip_freeze.txt",
-      sizeBytes: dirSize(dest),
+      sizeBytes,
       type: "full",
     };
 
     const list = readManifests(settings.rootDir);
     list.unshift(manifest);
     writeManifests(settings.rootDir, list);
+    progress(100, "备份完成");
     onLog("info", `备份完成: ${id}`);
     return manifest;
   } catch (e: any) {
@@ -150,6 +234,40 @@ export async function createBackup(
   } finally {
     activeBackup = null;
   }
+}
+
+// 轻量备份（git-only）：只登记版本与 commit，不拷贝任何文件。
+// 此前「轻量模式」只是打一行日志、不产生任何备份记录，导致轻量升级失败后
+// 完全无法回滚。现在它会落一条 type:"git-only" 的清单，还原时通过
+// git checkout 回到记录的 commit 即可恢复升级前的代码状态。
+export function createGitOnlyBackup(
+  settings: AppSettings,
+  tag: string,
+  commit: string,
+  torchVersion: string
+): string {
+  const root = backupRoot(settings.rootDir);
+  if (!existsSync(root)) mkdirSync(root, { recursive: true });
+
+  const id = `bk_${Date.now()}`;
+  const dest = join(root, id);
+  if (!existsSync(dest)) mkdirSync(dest, { recursive: true });
+
+  const manifest: BackupManifest = {
+    id,
+    createdAt: new Date().toISOString(),
+    comfyuiTag: tag,
+    comfyuiCommit: commit,
+    torchVersion,
+    pipSnapshotPath: "",
+    sizeBytes: 0,
+    type: "git-only",
+  };
+
+  const list = readManifests(settings.rootDir);
+  list.unshift(manifest);
+  writeManifests(settings.rootDir, list);
+  return id;
 }
 
 // 中止当前备份
@@ -192,23 +310,91 @@ export async function restoreBackup(
   const dest = join(backupRoot(settings.rootDir), backupId);
   if (!existsSync(dest)) throw new Error("备份不存在");
 
-  const sevenZip = find7z();
+  // 轻量备份不含文件产物，靠 git 回到记录的 commit 完成还原
+  const manifest = readManifests(settings.rootDir).find((m) => m.id === backupId);
+  if (manifest?.type === "git-only") {
+    if (!manifest.comfyuiCommit) {
+      throw new Error("该轻量备份未记录 commit，无法还原");
+    }
+    onLog("info", `轻量备份：切换回 ${manifest.comfyuiTag} (${manifest.comfyuiCommit.slice(0, 8)}) ...`);
+    await git.checkoutRef(settings, manifest.comfyuiCommit, onLog);
+    onLog("warn", "轻量备份只还原代码，Python 依赖需手动处理（可用 pip 快照重装）");
+    onLog("info", "轻量还原完成");
+    return;
+  }
+
+  const sevenZip = await find7z();
   const comfyArc = join(dest, "ComfyUI.7z");
   const pyArc = join(dest, "python_embeded.7z");
+
+  const progress = (percent: number, label: string) => {
+    onLog("progress", `${Math.max(0, Math.min(100, Math.round(percent)))}|${label}`);
+  };
+
+  progress(0, "准备还原");
 
   // 还原 ComfyUI 代码（归档根即为 ComfyUI，需解压到 rootDir 而非 rootDir/ComfyUI，否则会嵌套一层）
   if (existsSync(comfyArc)) {
     onLog("info", "还原 ComfyUI 代码...");
-    const code = await run7z(sevenZip, "x", [comfyArc, `-o${settings.rootDir}`, "-y"], onLog);
+    const code = await run7z(
+      sevenZip,
+      "x",
+      [comfyArc, `-o${settings.rootDir}`, "-y", "-bsp1"],
+      onLog,
+      undefined,
+      (p) => progress(p * 0.3, "还原 ComfyUI 代码")
+    );
     if (code !== 0) throw new Error("ComfyUI 还原失败");
   }
   // 还原 python 依赖（归档根为 python_embeded，解压到 rootDir）
   if (existsSync(pyArc)) {
+    progress(30, "还原 python 依赖");
     onLog("info", "还原 python 依赖...");
-    const code = await run7z(sevenZip, "x", [pyArc, `-o${settings.rootDir}`, "-y"], onLog);
+    const code = await run7z(
+      sevenZip,
+      "x",
+      [pyArc, `-o${settings.rootDir}`, "-y", "-bsp1"],
+      onLog,
+      undefined,
+      (p) => progress(30 + p * 0.7, "还原 python 依赖")
+    );
     if (code !== 0) throw new Error("python 依赖还原失败");
   }
+
+  // 解压只能「覆盖」文件，无法删除备份之后新增的文件，也不会移动 git HEAD。
+  // 实测后果有三：
+  //   1) 新版独有的文件残留，还原结果是「旧版 + 新版残留」的混合体；
+  //   2) 磁盘是旧版代码而 git 索引仍是新版，git status 一片脏；
+  //   3) 之后若再升级，switchTo 的 stash 会把刚还原的内容压进 stash 栈再切走，
+  //      等于「还原了个寂寞」——还原结果被静默丢弃。
+  // 因此解压后把代码切回备份时记录的 commit：由 git 删除残留文件并对齐索引。
+  // 这里不 clean，以保留用户自行放置的未跟踪文件。
+  await alignGitToBackupCommit(settings, manifest, onLog);
+
+  progress(100, "还原完成");
   onLog("info", "整目录还原完成");
+}
+
+// 把工作区代码切回备份记录的 commit，使 git 索引与磁盘文件重新对齐。
+// 失败一律降级为 warn —— 文件本身已还原成功，只是版本信息不同步。
+async function alignGitToBackupCommit(
+  settings: AppSettings,
+  manifest: BackupManifest | undefined,
+  onLog: LogFn
+): Promise<void> {
+  const commit = manifest?.comfyuiCommit;
+  // 无 git 的环境（如 zip 版未初始化仓库）记录的是 "unknown"，跳过即可
+  if (!commit || !/^[0-9a-f]{40}$/i.test(commit)) {
+    onLog("warn", "该备份未记录有效 commit，跳过 git 版本对齐（新版残留文件需手动清理）");
+    return;
+  }
+  try {
+    onLog("info", `对齐 git 版本到备份时记录的 ${commit.slice(0, 8)} ...`);
+    await git.checkoutRef(settings, commit, onLog);
+  } catch (e: any) {
+    // commit 不在仓库中（如重装过环境）时降级，不阻断还原结果
+    onLog("warn", `git 版本对齐失败，文件已还原但版本信息未同步: ${e?.message || e}`);
+  }
 }
 
 export async function deleteBackup(rootDir: string, backupId: string): Promise<void> {
@@ -218,18 +404,44 @@ export async function deleteBackup(rootDir: string, backupId: string): Promise<v
   writeManifests(rootDir, list);
 }
 
-function run7z(sevenZip: string, cmd: string, args: string[], onLog: LogFn, onSpawn?: (child: ChildProcess) => void): Promise<number> {
+// 7z 进度行（配合 -bsp1）形如 " 42% 1234 + path\\to\\file"，
+// 刷新时用 \r 覆盖同一行，因此需按 \r 与 \n 同时切分。
+const PERCENT_RE = /(\d{1,3})\s*%/;
+
+function run7z(
+  sevenZip: string,
+  cmd: string,
+  args: string[],
+  onLog: LogFn,
+  onSpawn?: (child: ChildProcess) => void,
+  onPercent?: (percent: number) => void
+): Promise<number> {
   return new Promise((resolve) => {
     const child = spawn(sevenZip, [cmd, ...args], { stdio: ["ignore", "pipe", "pipe"] });
     onSpawn?.(child);
-    child.stdout?.on("data", (d: Buffer) => {
-      const t = d.toString().trim();
-      if (t) onLog("info", t);
-    });
-    child.stderr?.on("data", (d: Buffer) => {
-      const t = d.toString().trim();
-      if (t) onLog("error", t);
-    });
+
+    const handle = (d: Buffer, level: "info" | "error") => {
+      // 7z 用 \r 刷新进度行，必须按 \r 切分才能拿到逐次进度
+      const chunks = d.toString().split(/[\r\n]+/);
+      for (const raw of chunks) {
+        const t = raw.trim();
+        if (!t) continue;
+        if (onPercent) {
+          const m = t.match(PERCENT_RE);
+          if (m) {
+            const pct = Number(m[1]);
+            if (Number.isFinite(pct)) {
+              onPercent(Math.max(0, Math.min(100, pct)));
+              continue; // 进度行不进日志，避免刷屏
+            }
+          }
+        }
+        onLog(level, t);
+      }
+    };
+
+    child.stdout?.on("data", (d: Buffer) => handle(d, "info"));
+    child.stderr?.on("data", (d: Buffer) => handle(d, "error"));
     child.on("close", (code: number) => resolve(code ?? -1));
   });
 }

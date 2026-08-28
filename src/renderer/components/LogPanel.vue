@@ -58,6 +58,22 @@ function color(level: string): string {
         </button>
       </div>
 
+      <!-- 操作进度条（备份 / 还原 / 升级）：仅在有进行中的任务时显示 -->
+      <Transition name="op-progress">
+        <div v-if="store.progress.active" class="op-progress">
+          <div class="op-progress-meta">
+            <span class="op-progress-label">{{ store.progress.label || "处理中" }}</span>
+            <span class="op-progress-pct">{{ Math.round(store.progress.percent) }}%</span>
+          </div>
+          <div class="op-progress-track">
+            <div
+              class="op-progress-fill"
+              :style="{ width: store.progress.percent + '%' }"
+            ></div>
+          </div>
+        </div>
+      </Transition>
+
       <!-- 日志内容 -->
       <div ref="scroller" class="lumen-log-scroll">
         <p v-if="store.logs.length === 0" class="text-paper-faint/50 italic">
@@ -174,6 +190,79 @@ function color(level: string): string {
 :root.light .lumen-log-clear {
   color: rgba(28, 25, 23, 0.55);
   background: rgba(0, 0, 0, 0.05);
+}
+
+/* 操作进度条：位于标题栏与日志区之间 */
+.op-progress {
+  position: relative;
+  z-index: 2;
+  margin-bottom: 10px;
+}
+.op-progress-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+  font-family: "Manrope", Arial, sans-serif;
+}
+.op-progress-label {
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  color: rgba(175, 221, 255, 0.85);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.op-progress-pct {
+  flex-shrink: 0;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1;
+  color: rgba(175, 221, 255, 0.95);
+  /* 等宽 + 右对齐，避免百分比位数变化时文字左右抖动 */
+  min-width: 38px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.op-progress-track {
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(175, 221, 255, 0.12);
+  overflow: hidden;
+}
+.op-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: rgb(175 221 255);
+  box-shadow: 0 0 8px rgba(175, 221, 255, 0.55);
+  /* 百分比变化时平滑推进（阶段切换导致的跳变也会被柔化） */
+  transition: width 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+/* 浅色主题：改用墨绿强调色，与 lumen 蓝标识区分 */
+::root.light .op-progress-label,
+::root.light .op-progress-pct {
+  color: rgba(6, 95, 70, 0.9);
+}
+::root.light .op-progress-track {
+  background: rgba(6, 95, 70, 0.14);
+}
+::root.light .op-progress-fill {
+  background: rgb(6 95 70);
+  box-shadow: none;
+}
+/* 进出场：淡入 + 轻微下滑，避免进度条突然出现打断阅读 */
+.op-progress-enter-active {
+  transition: opacity 0.3s ease, transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.op-progress-leave-active {
+  transition: opacity 0.4s ease, transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.op-progress-enter-from,
+.op-progress-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 
 /* 日志滚动区 */

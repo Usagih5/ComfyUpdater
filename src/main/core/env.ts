@@ -1,7 +1,10 @@
 import { spawn, SpawnOptions, ChildProcess, execFile } from "child_process";
 import { AppSettings } from "../../shared/types.js";
 
-export type LogFn = (level: "info" | "warn" | "error", text: string) => void;
+// progress 为特殊的"伪日志级别"：不进日志列表，只用于驱动渲染侧进度条。
+// 约定 text 格式为 "百分比|阶段描述"，如 "42|备份 python 依赖"。
+export type LogLevel = "info" | "warn" | "error" | "progress";
+export type LogFn = (level: LogLevel, text: string) => void;
 
 // 异步执行并捕获输出（替代 execFileSync，避免阻塞主进程事件循环）
 export function execFileAsync(
