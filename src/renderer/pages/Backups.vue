@@ -103,7 +103,7 @@ onMounted(async () => {
 
 <template>
   <div class="py-6 space-y-5 w-full max-w-6xl mx-auto">
-    <div class="flex items-start justify-between gap-4 flex-wrap" v-reveal="{ y: 16 }">
+    <div class="flex items-start justify-between gap-4 flex-wrap dash-stagger" style="animation-delay: 0ms">
       <div>
         <h1 class="text-[26px] font-bold text-paper tracking-tight">
           备份与<span class="display">还原</span>
@@ -112,6 +112,7 @@ onMounted(async () => {
       </div>
       <button
         v-if="!creating"
+        v-reveal="{ variant: 'slide-left' }"
         @click="createBackup"
         class="btn-solid h-11 px-5 text-[13px] flex items-center gap-2"
       >
@@ -120,6 +121,7 @@ onMounted(async () => {
       </button>
       <button
         v-else
+        v-reveal="{ variant: 'slide-left' }"
         @click="cancelBackup"
         :disabled="cancelling"
         class="btn-ghost h-11 px-5 text-[13px] flex items-center gap-2 !text-bad border-bad/40"
@@ -129,7 +131,7 @@ onMounted(async () => {
       </button>
     </div>
 
-    <div v-if="store.backups.length === 0" class="bezel-shell" v-reveal>
+    <div v-if="store.backups.length === 0" class="bezel-shell dash-stagger" style="animation-delay: 50ms">
       <div class="bezel-core p-12 text-center">
         <div
           class="w-14 h-14 rounded-full bg-ok/10 border border-ok/30 flex items-center justify-center mx-auto mb-4"
@@ -142,7 +144,7 @@ onMounted(async () => {
     </div>
 
     <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div v-for="(b, i) in store.backups" :key="b.id" class="bezel-shell" v-reveal="{ y: 24, delay: i * 60 }">
+      <div v-for="(b, i) in store.backups" :key="b.id" class="bezel-shell dash-stagger" :style="{ animationDelay: (50 + i * 50) + 'ms' }">
         <div class="bezel-core p-6 space-y-4">
           <div class="flex items-center justify-between">
             <span class="text-paper font-mono text-[15px] font-semibold">{{ b.comfyuiTag }}</span>
@@ -159,6 +161,7 @@ onMounted(async () => {
           </div>
           <div class="flex items-center gap-2 pt-1">
             <button
+              v-reveal="{ variant: 'slide-left' }"
               @click="restore(b.id)"
               :disabled="!!busyId"
               class="btn-solid flex-1 h-11 text-[13px]"
@@ -167,6 +170,7 @@ onMounted(async () => {
               {{ busyId === b.id ? "还原中" : "还原" }}
             </button>
             <button
+              v-reveal="{ variant: 'slide-left' }"
               @click="del(b.id)"
               :disabled="!!busyId"
               class="btn-ghost !text-bad w-11 h-11 px-0 flex items-center justify-center"
@@ -178,7 +182,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div class="h-[220px]">
+    <div class="h-[220px] dash-stagger" style="animation-delay: 100ms">
       <LogPanel />
     </div>
   </div>

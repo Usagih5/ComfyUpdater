@@ -58,8 +58,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="py-6 space-y-5 w-full max-w-6xl mx-auto page-fade-float">
-    <div>
+  <div class="py-6 space-y-5 w-full max-w-6xl mx-auto">
+    <div class="dash-stagger" style="animation-delay: 0ms">
       <h1 class="text-[26px] font-bold text-paper tracking-tight">
         设<span class="display">置</span>
       </h1>
@@ -67,11 +67,12 @@ onMounted(() => {
     </div>
 
     <!-- 目录 -->
-    <div class="bezel-shell">
+    <div class="bezel-shell dash-stagger" style="animation-delay: 50ms">
       <div class="bezel-core p-6 space-y-3">
         <div class="flex items-center justify-between">
           <label class="text-[11px] uppercase tracking-[0.18em] text-paper-faint">ComfyUI 根目录</label>
           <button
+            v-reveal="{ variant: 'slide-left' }"
             @click="autoSearch"
             :disabled="searching"
             class="btn-ghost h-7 px-3 text-[11px] flex items-center gap-1.5"
@@ -112,7 +113,7 @@ onMounted(() => {
     </div>
 
     <!-- 代理 -->
-    <div class="bezel-shell">
+    <div class="bezel-shell dash-stagger" style="animation-delay: 100ms">
       <div class="bezel-core p-6 space-y-4">
         <label class="text-[11px] uppercase tracking-[0.18em] text-paper-faint"
           >代理（用于访问 GitHub）</label
@@ -135,7 +136,7 @@ onMounted(() => {
     </div>
 
     <!-- 窗口尺寸 -->
-    <div class="bezel-shell">
+    <div class="bezel-shell dash-stagger" style="animation-delay: 150ms">
       <div class="bezel-core p-6 space-y-4">
         <div class="flex items-center gap-2 text-paper-faint">
           <Monitor :stroke-width="1.5" class="w-4 h-4 text-paper" />
@@ -167,7 +168,7 @@ onMounted(() => {
     </div>
 
     <!-- 环境自检 -->
-    <div class="bezel-shell">
+    <div class="bezel-shell dash-stagger" style="animation-delay: 200ms">
       <div class="bezel-core p-6 space-y-3">
         <label class="text-[11px] uppercase tracking-[0.18em] text-paper-faint">环境自检</label>
         <div v-if="store.detect" class="space-y-2.5 text-[13px]">
@@ -213,7 +214,7 @@ onMounted(() => {
     <div class="flex justify-center">
       <button
         @click="save"
-        class="btn-solid h-12 px-8 text-[14px]"
+        class="btn-solid h-12 px-8 text-[14px] btn-xform-slide"
       >
         <Save :stroke-width="2" class="w-4 h-4" />
         {{ saved ? "已保存" : "保存设置" }}

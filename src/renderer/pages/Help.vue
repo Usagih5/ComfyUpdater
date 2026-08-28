@@ -34,8 +34,8 @@ const steps = [
 </script>
 
 <template>
-  <div class="py-6 space-y-5 w-full max-w-6xl mx-auto page-fade-float">
-    <div>
+  <div class="py-6 space-y-5 w-full max-w-6xl mx-auto">
+    <div class="dash-stagger" style="animation-delay: 0ms">
       <h1 class="text-[26px] font-bold text-paper tracking-tight">
         使用<span class="display">说明</span>
       </h1>
@@ -43,7 +43,7 @@ const steps = [
     </div>
 
     <!-- 快速上手 -->
-    <div class="bezel-shell">
+    <div class="bezel-shell dash-stagger" style="animation-delay: 50ms">
       <div class="bezel-core p-6">
         <div class="flex items-center gap-2 text-paper-faint mb-4">
           <BookOpen :stroke-width="1.5" class="w-4 h-4" />
@@ -69,7 +69,7 @@ const steps = [
 
     <!-- 核心机制 -->
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      <div class="bezel-shell">
+      <div class="bezel-shell dash-stagger" style="animation-delay: 100ms">
         <div class="bezel-core p-5 space-y-2">
           <div class="flex items-center gap-2 text-paper">
             <ShieldCheck :stroke-width="1.5" class="w-4 h-4 text-ok" />
@@ -80,7 +80,7 @@ const steps = [
           </p>
         </div>
       </div>
-      <div class="bezel-shell">
+      <div class="bezel-shell dash-stagger" style="animation-delay: 150ms">
         <div class="bezel-core p-5 space-y-2">
           <div class="flex items-center gap-2 text-paper">
             <GitBranch :stroke-width="1.5" class="w-4 h-4 text-ok" />
@@ -94,7 +94,7 @@ const steps = [
     </div>
 
     <!-- 常见问题 -->
-    <div class="bezel-shell">
+    <div class="bezel-shell dash-stagger" style="animation-delay: 200ms">
       <div class="bezel-core p-6">
         <div class="flex items-center gap-2 text-paper-faint mb-4">
           <span class="text-[11px] uppercase tracking-[0.18em]">常见问题</span>

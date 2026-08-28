@@ -11,7 +11,7 @@ function launchGPU() {
 <template>
   <div class="px-4 sm:px-6 pt-3">
     <div
-      class="max-w-6xl mx-auto flex items-center gap-4 text-[12px] overflow-x-auto"
+      class="max-w-6xl mx-auto flex items-center gap-4 text-[12px] overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       <div class="flex items-center gap-2 shrink-0">
         <span class="text-paper-faint">当前版本</span>
@@ -55,8 +55,9 @@ function launchGPU() {
       </div>
 
       <button
+        v-reveal="{ variant: 'slide-left' }"
         @click="launchGPU"
-        class="btn-solid group ml-auto shrink-0 h-9 px-5 text-[12px]"
+        class="btn-solid group ml-auto shrink-0 h-9 px-5 text-[12px] mr-4"
       >
         <Play :stroke-width="1.75" class="w-3.5 h-3.5" />
         启动 ComfyUI

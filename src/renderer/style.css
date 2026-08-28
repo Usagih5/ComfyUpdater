@@ -16,6 +16,14 @@
    · 斜体点缀 text-white/70 italic font-normal（同字体）
    ============================================================ */
 @layer base {
+  /* 全局动效缓动：expo.out —— jesperlandberg.com 式"先快后极慢、被吸到位"的丝滑曲线
+     比旧的 cubic-bezier(0.16,1,0.3,1) 更夸张的减速尾段，入场更有"高级感"。
+     所有入场/揭示动画统一引用此变量。 */
+  :root {
+    --ease-expo: cubic-bezier(0.19, 1, 0.22, 1);
+    --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
   :root.dark {
     /* lumen 黑色主题：纯黑底 + 纯白字 + #AFDDFF 淡蓝强调 */
     --c-void: 0 0 0; /* #000000 纯黑（lumen 背景） */
@@ -65,7 +73,10 @@
     font-family: "Inter", "PingFang SC", system-ui, sans-serif;
     font-weight: 400;
     -webkit-font-smoothing: antialiased;
-    text-rendering: optimizeLegibility;
+    /* text-rendering: optimizeLegibility 会强制 grayscale AA（关闭 subpixel），
+       对 CJK（中文）字符影响显著 —— 字形复杂且无 hinting，关闭 subpixel 后字形边缘明显发糊。
+       改用 auto 让浏览器按需选择（latin 用 optimizeLegibility 改善字距，CJK 用 subpixel AA 保锐利）。 */
+    text-rendering: auto;
     transition: background-color 0.5s cubic-bezier(0.32, 0.72, 0, 1),
       color 0.5s cubic-bezier(0.32, 0.72, 0, 1);
   }
@@ -112,28 +123,80 @@
      （backdrop-blur 去掉：多卡片叠加时合成开销大，切 tab 会卡） */
   .bezel-shell {
     @apply rounded-3xl overflow-hidden border;
-    background: rgba(24, 24, 27, 0.32); /* 更透明，让背景网格/节点透出来 */
-    border-color: rgba(255, 255, 255, 0.08);
-    transition-property: background-color, border-color, transform, box-shadow;
+    /* 分区方案：靠"背景色差"分层（lumen 风格），不靠阴影。
+       深色下卡片背景 = 5% 白叠在纯黑底上 → 实际显示约 #141414，
+       与页面 #000 形成"暗灰卡浮在纯黑底"的可识别明度差。 */
+    background: rgba(255, 255, 255, 0.05);
+    /* 原 border 颜色移到 .frame-svg rect 上（由 v-frame 注入的描边取代），
+       这里把原生 border 设为透明，避免与原描边线重叠成双线。 */
+    border-color: transparent;
+    /* 注意：transition 不要包含 transform。transform 会让元素（及其内部所有文字）
+       提升到合成层，而合成层里的 CJK 文字只能走 grayscale AA，hover 时会明显发糊。
+       这里只用 background-color 过渡 —— 在 paint 阶段，不创建合成层，文字始终 subpixel AA 锐利。
+       描边的 transition 在 .frame-svg rect 上（见下），与本元素独立。 */
+    transition-property: background-color;
     transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
     transition-duration: 0.45s;
+    position: relative;
+    isolation: isolate;
   }
+  /* 边框顺时针描边层：由 v-frame 指令注入的 <svg class="frame-svg"> 构成。
+     描边动画（stroke-dashoffset 100→0）跑在 SVG 装饰层上，文字层完全静止，
+     不进合成层，始终 subpixel AA 锐利。颜色用原 border 同色，不引入额外色。 */
+  .frame-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+    pointer-events: none;
+    overflow: visible;
+  }
+  .frame-svg rect {
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.14); /* 原 0.08 提亮到 0.14，让描边可识别 */
+    stroke-width: 1.25;
+    /* --frame-len 由 v-frame 指令在挂载时用 getTotalLength() 精确测量后注入，
+       避免 pathLength 归一化在 Chrome 下的兼容性问题（动画跑完后描边不闭合/缺角）。 */
+    stroke-dasharray: var(--frame-len, 1000);
+    stroke-dashoffset: var(--frame-len, 1000);
+    /* 从一个点顺时针画出完整框：dashoffset len→0（rect 默认路径顺时针） */
+    animation: frameDraw 1.1s cubic-bezier(0.65, 0, 0.35, 1) 0.1s both;
+    transition: stroke 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  @keyframes frameDraw {
+    from { stroke-dashoffset: var(--frame-len, 1000); }
+    to { stroke-dashoffset: 0; }
+  }
+  /* 内容层级高于描边装饰层，保证文字/按钮可交互且不被遮挡。
+     只提升内容层 .bezel-core；不要用 > * 通配，否则 .frame-svg（position:absolute, inset:0）
+     也会被提升到 z-index:1 而盖住文字。 */
+  .bezel-shell > .bezel-core {
+    position: relative;
+    z-index: 1;
+  }
+  /* hover：仅描边提亮（描边 color transition 在 paint 阶段，不糊）。
+     严格遵循"不要阴影"：移除 box-shadow。 */
   .bezel-shell:hover {
-    background: rgba(24, 24, 27, 0.42);
-    border-color: rgba(255, 255, 255, 0.14);
-    transform: scale(1.01);
-    box-shadow: 0 24px 60px -28px rgba(0, 0, 0, 0.8);
+    background: rgba(255, 255, 255, 0.06);
   }
+  .bezel-shell:hover .frame-svg rect {
+    stroke: rgb(var(--accent) / 0.45);
+  }
+  /* 浅色：背景分层（白底页 #fafaf9 vs 卡片 #fff 92% → 形成明显白色块）+ 描边提亮。
+     不加阴影。 */
   :root.light .bezel-shell {
-    background: rgba(255, 255, 255, 0.75);
-    border-color: rgba(0, 0, 0, 0.06);
+    background: rgba(255, 255, 255, 0.92);
+    border-color: transparent;
+  }
+  :root.light .frame-svg rect {
+    stroke: rgba(0, 0, 0, 0.12); /* 原 0.06 提亮到 0.12 */
   }
   :root.light .bezel-shell:hover {
-    background: rgba(255, 255, 255, 0.95);
-    border-color: rgba(0, 0, 0, 0.12);
+    background: rgba(255, 255, 255, 0.98);
   }
-  :root.light .bezel-shell {
-    box-shadow: 0 18px 48px -28px rgba(0, 0, 0, 0.25);
+  :root.light .bezel-shell:hover .frame-svg rect {
+    stroke: rgb(var(--accent) / 0.5);
   }
   .bezel-core {
     @apply rounded-3xl bg-transparent;
@@ -620,24 +683,33 @@
  * v-reveal 动画：用 CSS @keyframes + animation-fill-mode forwards 保证
  * 即使 JS/Transition/KeepAlive 出现异常，元素动画结束态也一定是 opacity:1
  * --------------------------------------------------------------------------- */
+/* 位移幅度由 JS 写入的 CSS 变量驱动（默认极小，保证“丝滑有层次”而非“弹跳抖动”）。
+   关键点：所有变体共用同一条 GPU 合成路径（opacity + transform），
+   且不触发重排，错峰靠 --rv-delay 实现，互不干扰。
+
+   【结束态必须是 transform: none 而非 translateY(0)/scale(1)】：
+   identity transform（translateY(0)、scale(1) 等）会让浏览器把元素永久留在合成层，
+   文字在 GPU 上栅格化只能用 grayscale AA，看起来"发糊"（尤其是 CJK 字符）。
+   transform: none 才是真正的"无 transform"，元素退出合成层、文字恢复 subpixel AA。
+   视觉效果上两者等价（位移 0），但合成行为完全不同。 */
 @keyframes reveal-up {
-  from { opacity: 0; transform: translateY(18px); }
+  from { opacity: 0; transform: translateY(var(--rv-y, 12px)); }
   to   { opacity: 1; transform: none; }
 }
 @keyframes reveal-down {
-  from { opacity: 0; transform: translateY(-16px); }
+  from { opacity: 0; transform: translateY(calc(-1 * var(--rv-y, 12px))); }
   to   { opacity: 1; transform: none; }
 }
 @keyframes reveal-left {
-  from { opacity: 0; transform: translateX(-24px); }
+  from { opacity: 0; transform: translateX(calc(-1 * var(--rv-x, 12px))); }
   to   { opacity: 1; transform: none; }
 }
 @keyframes reveal-right {
-  from { opacity: 0; transform: translateX(24px); }
+  from { opacity: 0; transform: translateX(var(--rv-x, 12px)); }
   to   { opacity: 1; transform: none; }
 }
 @keyframes reveal-scale {
-  from { opacity: 0; transform: scale(0.96); }
+  from { opacity: 0; transform: scale(var(--rv-scale, 0.985)); }
   to   { opacity: 1; transform: none; }
 }
 @keyframes reveal-fade {
@@ -645,57 +717,81 @@
   to   { opacity: 1; }
 }
 
-/* LUMEN 同款：长而柔的一次性入场，强 ease-out 自然减速，无回弹。
-   时长 0.8s 与页面容器 .page-enter(0.5s) 协调但略长，让子元素错峰滑入有层次。 */
+/* 丝滑错峰入场：时长 0.6s，强 ease-out（--ease-expo = cubic-bezier(0.19,1,0.22,1)）
+   持续减速、尾段极缓，形成 jesperlandberg 式"被吸到位"的无回弹手感。
+   错峰延迟 --rv-delay、位移 --rv-y/--rv-x、时长 --rv-duration 均可由指令注入。 */
 .reveal-anim {
-  animation: reveal-up 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: reveal-up var(--rv-duration, 0.6s) var(--ease-expo) var(--rv-delay, 0ms) both;
 }
 .reveal-anim.reveal-down   { animation-name: reveal-down; }
 .reveal-anim.reveal-left   { animation-name: reveal-left; }
 .reveal-anim.reveal-right  { animation-name: reveal-right; }
 .reveal-anim.reveal-scale  { animation-name: reveal-scale; }
-/* 版本页专属：让外层 .page 不再做 opacity 淡入（瞬切），整页淡入完全交给
-   右侧版本列表项自己的 .version-item-in 动画（0.45s opacity+translateY）。
-   否则两层 opacity 相乘会出现“忽然一亮”的抖动。
-   （reveal 指令不识别本类，左侧卡片原有的 v-reveal 入场不受影响。） */
-.page-self-fade.page-enter-active {
-  transition: none;
-}
-.page-self-fade.page-enter-from {
-  opacity: 1;
-  transform: none;
-}
+.reveal-anim.reveal-fade   { animation-name: reveal-fade; }
 
-/* 截图那块（概览页左侧标题区）专属入场：在上层 .page 整体慢淡入的基础上，
-   单独再叠加一层“上浮 + 淡入”（仿版本页观感）。两层 opacity 都从 0 单调增到 1，
-   乘积仍单调增，不会忽明忽暗地闪；transform 结束态清回 none，中文文字保持锐利。 */
-@keyframes heroRise {
-  from { opacity: 0; transform: translateY(18px); }
-  to   { opacity: 1; transform: none; }
-}
-.hero-reveal {
-  animation: heroRise 0.9s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-/* 设置 / 说明页专属入场（作用于带 .page-fade-float 的页面根，即这两页）：
-   · 单层动画：仅这一层 opacity + transform 过渡，不与其他动画叠加，故不会忽明忽暗地“闪”；
-   · 位移 28px、时长 1.1s、强 ease-out，让切入更有“浮动滑入”的存在感且自然不抖；
-   · 注意：.page-enter-* 是 Vue 运行时加的类，必须放全局（不能 scoped），否则匹配不到。 */
-.page-fade-float.page-enter-active {
-  transition: opacity 1.1s cubic-bezier(0.16, 1, 0.3, 1),
-              transform 1.1s cubic-bezier(0.16, 1, 0.3, 1);
-}
-.page-fade-float.page-enter-from {
+/* 滚动揭示初始态：元素先藏起来（不进合成层，仅 opacity 0 + 极小位移占位），
+   等 IntersectionObserver 触发时再加 .reveal-anim 播放动画。 */
+.reveal-hidden {
   opacity: 0;
-  transform: translateY(28px);
 }
-/* transform 结束态清回 none：元素退出合成层，中文文字恢复亚像素清晰 */
-.page-fade-float.page-enter-to {
-  transform: none;
+.reveal-hidden.reveal-up   { transform: translateY(var(--rv-y, 20px)); }
+.reveal-hidden.reveal-down { transform: translateY(calc(-1 * var(--rv-y, 20px))); }
+.reveal-hidden.reveal-left { transform: translateX(calc(-1 * var(--rv-x, 20px))); }
+.reveal-hidden.reveal-right{ transform: translateX(var(--rv-x, 20px)); }
+.reveal-hidden.reveal-scale{ transform: scale(var(--rv-scale, 0.985)); }
+
+/* 页面根节点的一次性整页淡入：与内部 v-reveal 错峰形成自然的“先整页浮现，
+   再子元素轻微浮入”的层次（floria 同款）。纯 opacity，无位移、无重排。
+   0.4s 与导航高亮基本同步，不再让用户感到「切换后内容慢半拍」。 */
+.page-fade {
+  animation: reveal-fade 0.4s var(--ease-expo) both;
+}
+
+/* 标签页按钮（hero 按钮等）同款「从左侧滑入 + 水平拉伸回弹」入场，
+   仅 transform/opacity，不影响父级 opacity 淡入（避免双重透明叠加） */
+@keyframes reveal-slide {
+  from { opacity: 0; transform: translateX(20px) scaleX(0.92); }
+  60%  { opacity: 1; transform: translateX(-3px) scaleX(1.06); }
+  to   { opacity: 1; transform: translateX(0) scaleX(1); }
+}
+@keyframes reveal-slide-left {
+  from { opacity: 0; transform: translateX(-20px) scaleX(0.92); }
+  60%  { opacity: 1; transform: translateX(3px) scaleX(1.05); }
+  to   { opacity: 1; transform: translateX(0) scaleX(1); }
+}
+.reveal-anim.reveal-slide {
+  animation-name: reveal-slide;
+}
+.reveal-anim.reveal-slide-left {
+  animation-name: reveal-slide-left;
+}
+/* 仅 transform/opacity 的 tab 同款滑入（用于已在 opacity 淡入父级内的按钮，
+   避免被父级 opacity 二次削弱导致「闪一下」） */
+@keyframes reveal-slide-xform {
+  from { opacity: 0; transform: translateX(-20px) scaleX(0.92); }
+  50%  { opacity: 1; transform: translateX(3px) scaleX(1.05); }
+  to   { opacity: 1; transform: translateX(0) scaleX(1); }
+}
+.btn-xform-slide {
+  animation: reveal-slide-xform 0.5s cubic-bezier(0.34, 1.56, 0.5, 1) both;
+}
+
+/* 卡片「从上到下依次铺开」入场：轻微回弹（scale .97→1.025→1）+ 淡入。
+   delay 由元素内联 animationDelay / nth-child 控制，形成依次铺下节奏。
+   切页时由 App.vue 的 watch 移除/重加 .dash-stagger 类触发重放。 */
+@keyframes dashPop {
+  0%   { opacity: 0; transform: scale(0.99); }
+  60%  { opacity: 1; transform: scale(1.006); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.dash-stagger {
+  animation: dashPop 0.6s cubic-bezier(0.34, 1.56, 0.5, 1) both;
+  transform-origin: center;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .reveal-anim {
+  .reveal-anim,
+  .reveal-hidden {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;

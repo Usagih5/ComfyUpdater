@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, onUpdated, computed, ref, nextTick } from "vue";
+import { onMounted, onUnmounted, onUpdated, onActivated, computed, ref, nextTick } from "vue";
 import { store } from "../store";
 import LogPanel from "../components/LogPanel.vue";
 import { invoke } from "../composables/useApi";
@@ -122,13 +122,29 @@ onUnmounted(() => {
   if (timeTimer) clearInterval(timeTimer);
   window.removeEventListener("resize", syncTerminalHead);
 });
+
+// 切回本页时重放卡片 / 按钮入场（dash-stagger & btn-xform-slide 由 App.vue 全局统一处理，
+// 这里兜底确保本页激活时也能重新铺开）。
+function replayDashStagger() {
+  nextTick(() => {
+    const els = document.querySelectorAll(".dash-stagger, .btn-xform-slide");
+    els.forEach((el) => {
+      const cls = ["dash-stagger", "btn-xform-slide"].filter((c) => el.classList.contains(c));
+      if (!cls.length) return;
+      cls.forEach((c) => el.classList.remove(c));
+      void (el as HTMLElement).offsetWidth;
+      cls.forEach((c) => el.classList.add(c));
+    });
+  });
+}
+onActivated(replayDashStagger);
 </script>
 
 <template>
   <div class="py-6 h-full w-full max-w-6xl mx-auto flex flex-col gap-5">
     <!-- Hero 大卡（floria 原版 H1 模式：tracking-tighter leading-[0.9] + white/70 italic 点缀
          + accent/5 blur-[120px] 背景光晕 + 按钮三变体） -->
-    <div class="bezel-shell relative shrink-0" v-reveal="{ variant: 'scale', scale: 0.985 }">
+    <div class="bezel-shell relative shrink-0 dash-stagger" style="animation-delay: 0ms">
       <div class="bezel-core p-6 sm:p-7 relative overflow-hidden">
         <div class="lumen-tag lumen-tag-hero">
           <div class="lumen-tag-row"><span class="lumen-tag-line" /><span class="lumen-tag-text">[ OVERVIEW ]</span></div>
@@ -137,18 +153,18 @@ onUnmounted(() => {
         <div class="bg-glow -right-24 -top-24 w-96 h-96"></div>
         <div class="relative flex flex-col lg:flex-row gap-6 lg:gap-10 items-start lg:items-center">
           <!-- 左侧：标题与操作 -->
-          <div class="lg:w-7/12 flex flex-col justify-center hero-reveal">
-            <span class="eyebrow w-fit">ComfyUI 安全更新中枢</span>
+          <div class="lg:w-7/12 flex flex-col justify-center">
+            <span class="eyebrow w-fit" v-reveal="{ variant: 'fade', delay: 40 }">ComfyUI 安全更新中枢</span>
             <h1
               class="text-[30px] sm:text-[42px] font-bold text-paper mt-4 mb-5 tracking-tighter leading-[0.92] text-balance"
-              
+              v-reveal="{ y: 30, delay: 110 }"
             >
               升级前自动备份<br />
               <span class="display">失败自动回滚.</span>
             </h1>
             <p
               class="text-paper-dim text-[13px] mt-4 max-w-[60ch]"
-              
+              v-reveal="{ y: 22, delay: 200 }"
             >
               针对官方便携版 ComfyUI 的图形化管理器：探测环境、切换版本、整目录备份与一键还原。
             </p>
@@ -156,7 +172,8 @@ onUnmounted(() => {
             <div class="flex flex-wrap items-center gap-3 mt-5">
               <button
                 @click="launchGPU"
-                class="group btn-solid h-12 px-7 text-[14px]"
+                class="btn-xform-slide group btn-solid h-12 px-7 text-[14px]"
+                style="animation-delay: 40ms"
               >
                 <Play :stroke-width="2" class="w-4 h-4" />
                 启动 (GPU)
@@ -165,11 +182,11 @@ onUnmounted(() => {
                   class="w-3.5 h-3.5 transition-transform duration-300 ease-spring group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
                 />
               </button>
-              <button @click="launchCPU" class="btn-ghost pill h-12 px-7 text-[14px] flex items-center gap-2 cursor-pointer">
+              <button @click="launchCPU" class="btn-xform-slide btn-ghost pill h-12 px-7 text-[14px] flex items-center gap-2 cursor-pointer" style="animation-delay: 100ms">
                 <Cpu :stroke-width="1.5" class="w-4 h-4" />
                 启动 (CPU)
               </button>
-              <button @click="goVersions" class="btn-ghost pill h-12 px-7 text-[14px] flex items-center gap-2 cursor-pointer">
+              <button @click="goVersions" class="btn-xform-slide btn-ghost pill h-12 px-7 text-[14px] flex items-center gap-2 cursor-pointer" style="animation-delay: 160ms">
                 <ArrowUpRight :stroke-width="1.5" class="w-4 h-4" />
                 前往版本升级
               </button>
@@ -264,7 +281,7 @@ onUnmounted(() => {
 
     <!-- 状态 Bento（floria 式错落：md 下第二张下移，滚动滑入） -->
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-      <div class="bezel-shell sm:col-span-1 relative" v-reveal>
+      <div class="bezel-shell sm:col-span-1 relative dash-stagger" style="animation-delay: 90ms">
         <div class="bezel-core p-5">
           <div class="lumen-tag"><span class="lumen-tag-line" /><span class="lumen-tag-text">[ VERSION_NODE ]</span></div>
           <div class="flex items-center gap-2 text-paper-faint mb-3">
@@ -281,7 +298,7 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="bezel-shell sm:col-span-1 sm:mt-6 relative" v-reveal>
+      <div class="bezel-shell sm:col-span-1 sm:mt-6 relative dash-stagger" style="animation-delay: 180ms">
         <div class="bezel-core p-5">
           <div class="lumen-tag"><span class="lumen-tag-line" /><span class="lumen-tag-text">[ RUNTIME_NODE ]</span></div>
           <div class="flex items-center gap-2 text-paper-faint mb-3">
@@ -298,7 +315,7 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div class="bezel-shell sm:col-span-1 sm:mt-12 relative" v-reveal>
+      <div class="bezel-shell sm:col-span-1 sm:mt-12 relative dash-stagger" style="animation-delay: 270ms">
         <div class="bezel-core p-5">
           <div class="lumen-tag"><span class="lumen-tag-line" /><span class="lumen-tag-text">[ BACKUP_VAULT ]</span></div>
           <div class="flex items-center gap-2 text-paper-faint mb-3">
@@ -318,7 +335,7 @@ onUnmounted(() => {
     </div>
 
     <!-- 日志预览：沾满剩余高度 -->
-    <div class="flex-1 min-h-0" v-reveal="{ y: 20, delay: 120 }">
+    <div class="flex-1 min-h-0 dash-stagger" style="animation-delay: 360ms">
       <LogPanel />
     </div>
   </div>
@@ -396,12 +413,9 @@ onUnmounted(() => {
 }
 .terminal-node {
   transform-origin: center;
-  /* 纯淡入，无 scale 回弹。结束态 opacity:1 由 both 锁定。 */
+  /* 改为纯淡入，去掉 scale 回弹，避免「跳动抖动」观感 */
   animation: nodeFadeIn 1s cubic-bezier(0.16, 1, 0.3, 1) 0.35s both;
-  /* 注意：不要给 opacity 加 transition —— 上方 animation 的 both fill 已把 opacity
-     锁在 1，「重新检测变暗」若再用 opacity 会被锁死/与 animation 拉扯，表现为
-     「来回卡顿」。变暗改用 filter:brightness（见 .is-dim），与本 animation 无冲突。 */
-  transition: filter 0.3s ease;
+  transition: opacity 0.45s ease;
 }
 @keyframes nodeFadeIn {
   0% {
@@ -411,11 +425,9 @@ onUnmounted(() => {
     opacity: 1;
   }
 }
-/* 重新检测时整块变暗，提示数据待刷新。
-   用 filter:brightness 而非 opacity —— 避开与 nodeFadeIn 的 opacity 锁冲突，
-   杜绝 opacity 在 1 与 0.45 之间被动画/transition 拉扯导致的「来回卡顿」。 */
+/* 重新检测时整块变暗，提示数据待刷新 */
 .terminal-node.is-dim {
-  filter: brightness(0.55) saturate(0.92);
+  opacity: 0.45;
 }
 .terminal-detecting {
   display: flex;

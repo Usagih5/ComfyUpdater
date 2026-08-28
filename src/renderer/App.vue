@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { onMounted, ref, watch, nextTick } from "vue";
+import type { Ref } from "vue";
 import { store } from "./store";
 import { invoke } from "./composables/useApi";
 import StatusBar from "./components/StatusBar.vue";
@@ -21,6 +22,33 @@ import {
   Maximize,
   Minimize2,
 } from "lucide-vue-next";
+
+// 顶部导航滑动指示器（tab 同款：translateX + width 平滑滑动 + 轻微水平拉伸回弹）
+const navRef: Ref<HTMLElement | null> = ref(null);
+const indicatorLeft = ref(0);
+const indicatorWidth = ref(0);
+const isStretching = ref(false);
+let stretchTimer: ReturnType<typeof setTimeout> | null = null;
+
+function updateIndicator(immediate = false) {
+  const navEl = navRef.value;
+  if (!navEl) return;
+  // 通过 data-tab-id 选中当前页对应的 tab（避开 v-for 函数式 ref 时序问题）
+  const tabEl = navEl.querySelector<HTMLElement>(
+    `button[data-tab-id="${store.currentPage}"]`
+  );
+  if (!tabEl) return;
+  const navRect = navEl.getBoundingClientRect();
+  const tabRect = tabEl.getBoundingClientRect();
+  indicatorLeft.value = tabRect.left - navRect.left;
+  indicatorWidth.value = tabRect.width;
+  if (!immediate) {
+    // 切换时给一次轻微水平拉伸回弹（tab 同款弹性）
+    isStretching.value = true;
+    if (stretchTimer) clearTimeout(stretchTimer);
+    stretchTimer = setTimeout(() => { isStretching.value = false; }, 220);
+  }
+}
 
 const nav = [
   { id: "dashboard", label: "概览", icon: LayoutGrid },
@@ -75,6 +103,20 @@ async function toggleMaximize() {
 }
 
 onMounted(async () => {
+  // 导航指示器定位【不依赖任何 IPC 数据】：必须立刻排布，
+  // 不能放在 await refresh() 之后 —— 否则选中态药丸会等探测数据返回才出现。
+  // nextTick 等首次 DOM 渲染完成，double rAF 等布局稳定，
+  // 后续多次兜底是因为字体/图标异步加载可能改变 tab 实际宽度。
+  nextTick(() => {
+    requestAnimationFrame(() => requestAnimationFrame(() => updateIndicator(true)));
+  });
+  updateIndicator(true);
+  setTimeout(() => updateIndicator(true), 60);
+  setTimeout(() => updateIndicator(true), 200);
+  setTimeout(() => updateIndicator(true), 500);
+  // 窗口缩放时也重新定位
+  window.addEventListener("resize", () => updateIndicator(true));
+
   try {
     const s = await invoke("getSettings");
     if (s) store.settings = s;
@@ -86,6 +128,8 @@ onMounted(async () => {
   await refresh();
   // 若 refresh 极快完成（如命中缓存），再补一次以保证 setReadyWithMinDelay 已开始计时
   setReadyWithMinDelay();
+  // 数据到达后布局可能微调（如 StatusBar 高度变化），再补一次定位
+  nextTick(() => updateIndicator(true));
 });
 
 async function refresh() {
@@ -125,6 +169,24 @@ function setReadyWithMinDelay() {
 watch(() => store.status, (v) => { if (v) store.statusReady = true; });
 watch(() => store.systemInfo, (v) => { if (v) store.systemInfoReady = true; });
 watch(() => store.backups, (v) => { if (v) store.backupsReady = true; });
+
+// 切页时：① 滑动导航指示器；② 重放各页卡片/按钮入场（dash-stagger & btn-xform-slide）
+watch(
+  () => store.currentPage,
+  () => {
+    requestAnimationFrame(() => updateIndicator());
+    nextTick(() => {
+      document.querySelectorAll(".dash-stagger, .btn-xform-slide").forEach((el) => {
+        const cls = ["dash-stagger", "btn-xform-slide"].filter((c) => el.classList.contains(c));
+        if (!cls.length) return;
+        cls.forEach((c) => el.classList.remove(c));
+        void (el as HTMLElement).offsetWidth;
+        cls.forEach((c) => el.classList.add(c));
+      });
+    });
+  },
+  { flush: "post" }
+);
 </script>
 
 <template>
@@ -230,16 +292,30 @@ watch(() => store.backups, (v) => { if (v) store.backupsReady = true; });
           </div>
         </div>
 
-        <!-- 导航：选中态用白底黑字药丸（floria 主按钮同款，一眼可辨） -->
-        <nav class="hidden md:flex items-center gap-1.5 flex-1 justify-center app-no-drag">
+        <!-- 导航：选中态用白底黑字药丸（floria 主按钮同款，一眼可辨），
+             下方滑动指示器 tab-indicator 跟随选中项平滑滑动 + 轻微水平拉伸回弹 -->
+        <nav ref="navRef" class="hidden md:flex items-center gap-1.5 flex-1 justify-center app-no-drag relative min-w-fit whitespace-nowrap">
+          <!-- 滑动指示器（绝对定位，置于按钮之下，z-0） -->
+          <span
+            class="tab-indicator absolute z-0 top-1/2 -translate-y-1/2 rounded-full bg-paper pointer-events-none"
+            :style="{
+              left: indicatorLeft + 'px',
+              width: indicatorWidth + 'px',
+              opacity: indicatorWidth ? 1 : 0,
+            }"
+          >
+            <span class="tab-indicator-fill" :class="{ 'is-stretching': isStretching }"></span>
+          </span>
+
           <button
             v-for="item in nav"
             :key="item.id"
+            :data-tab-id="item.id"
             @click="store.currentPage = item.id as any"
-            class="group flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium transition-all duration-300 cursor-pointer"
+            class="group relative z-10 flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold transition-colors duration-300 cursor-pointer"
             :class="
               store.currentPage === item.id
-                ? 'bg-paper text-void shadow-[0_2px_12px_-2px_rgba(0,0,0,0.18)] dark:shadow-[0_2px_12px_-2px_rgba(0,0,0,0.3)]'
+                ? '!text-void font-bold'
                 : 'text-paper-dim hover:text-paper hover:bg-black/5 dark:hover:bg-white/10'
             "
           >
@@ -312,17 +388,38 @@ watch(() => store.backups, (v) => { if (v) store.backupsReady = true; });
 <style scoped>
 /* 页面切换衔接（对齐 LUMEN 的自然观感）：
    · 旧页瞬间离场（不淡出、不黑屏），避免 opacity:0→0 的"闪一下"；
-   · 默认新页只做纯淡入（去掉 translateY 位移），不再整体下沉回弹，避免抖动感；
-   · 时长 0.6s + 强 ease-out(cubic-bezier(0.16,1,0.3,1))，柔和自然淡入。 */
+   · 新页只做纯淡入（去掉 translateY 位移），不再整体下沉回弹，避免抖动感；
+   · 时长 0.45s + 强 ease-out(cubic-bezier(0.16,1,0.3,1))，柔和自然淡入。 */
 .page-leave-active {
   transition: none;
 }
 .page-enter-active {
-  transition: opacity 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 0.5s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .page-enter-from {
   opacity: 0;
 }
-/* 设置 / 说明页的专属入场过渡见 style.css（全局，避免 scoped 哈希匹配失效） */
+
+/* 顶部导航滑动指示器：translateX + width 平滑滑动（tab 同款弹性曲线） */
+.tab-indicator {
+  height: 36px;
+  background: rgb(var(--c-paper));
+  box-shadow: 0 2px 12px -2px rgba(0, 0, 0, 0.18);
+  transition: left 0.42s cubic-bezier(0.34, 1.56, 0.5, 1),
+              width 0.42s cubic-bezier(0.34, 1.56, 0.5, 1),
+              opacity 0.2s ease;
+  overflow: hidden;
+}
+/* 内层用于"拉伸回弹"：宽度由外层决定，内层只做 scaleX 微弹，不影响文字布局 */
+.tab-indicator-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: center;
+  transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.5, 1);
+}
+.tab-indicator-fill.is-stretching {
+  transform: scaleX(1.08);
+}
 </style>
 
