@@ -127,14 +127,17 @@
        深色下卡片背景 = 5% 白叠在纯黑底上 → 实际显示约 #141414，
        与页面 #000 形成"暗灰卡浮在纯黑底"的可识别明度差。 */
     background: rgba(255, 255, 255, 0.05);
-    /* 原 border 颜色移到 .frame-svg rect 上（由 v-frame 注入的描边取代），
-       这里把原生 border 设为透明，避免与原描边线重叠成双线。 */
-    border-color: transparent;
+    /* 恢复 CSS border：之前 .frame-svg rect（依赖 v-frame 指令）的方案在
+       v-frame 指令从未实现后，dark 0.14 / light 0.12 的描边层根本不存在，
+       导致白色主题下卡片"像没边框"。这里直接给 .bezel-shell 加上原生 border
+       （颜色用 token 形式，深/浅主题各自覆盖），保留"不进合成层、文字锐利"的
+       设计原则。 */
+    border-color: rgba(255, 255, 255, 0.14);
     /* 注意：transition 不要包含 transform。transform 会让元素（及其内部所有文字）
        提升到合成层，而合成层里的 CJK 文字只能走 grayscale AA，hover 时会明显发糊。
        这里只用 background-color 过渡 —— 在 paint 阶段，不创建合成层，文字始终 subpixel AA 锐利。
        描边的 transition 在 .frame-svg rect 上（见下），与本元素独立。 */
-    transition-property: background-color;
+    transition-property: background-color, border-color;
     transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
     transition-duration: 0.45s;
     position: relative;
@@ -179,6 +182,7 @@
      严格遵循"不要阴影"：移除 box-shadow。 */
   .bezel-shell:hover {
     background: rgba(255, 255, 255, 0.06);
+    border-color: rgb(var(--accent) / 0.45);
   }
   .bezel-shell:hover .frame-svg rect {
     stroke: rgb(var(--accent) / 0.45);
@@ -187,13 +191,14 @@
      不加阴影。 */
   :root.light .bezel-shell {
     background: rgba(255, 255, 255, 0.92);
-    border-color: transparent;
+    border-color: rgba(0, 0, 0, 0.12);
   }
   :root.light .frame-svg rect {
     stroke: rgba(0, 0, 0, 0.12); /* 原 0.06 提亮到 0.12 */
   }
   :root.light .bezel-shell:hover {
     background: rgba(255, 255, 255, 0.98);
+    border-color: rgb(var(--accent) / 0.5);
   }
   :root.light .bezel-shell:hover .frame-svg rect {
     stroke: rgb(var(--accent) / 0.5);
