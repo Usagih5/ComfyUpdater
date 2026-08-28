@@ -57,7 +57,7 @@ function launchGPU() {
       <button
         v-reveal="{ variant: 'slide-left' }"
         @click="launchGPU"
-        class="btn-solid group ml-auto shrink-0 h-9 px-5 text-[12px] mr-4"
+        class="btn-xform-slide btn-solid group ml-auto shrink-0 h-9 px-5 text-[12px] mr-4"
       >
         <Play :stroke-width="1.75" class="w-3.5 h-3.5" />
         启动 ComfyUI

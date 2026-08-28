@@ -105,12 +105,21 @@ async function toggleMaximize() {
 onMounted(async () => {
   // 导航指示器定位【不依赖任何 IPC 数据】：必须立刻排布，
   // 不能放在 await refresh() 之后 —— 否则选中态药丸会等探测数据返回才出现。
-  // nextTick 等首次 DOM 渲染完成，double rAF 等布局稳定，
-  // 后续多次兜底是因为字体/图标异步加载可能改变 tab 实际宽度。
+  // 首屏额外做"从左到右滑动 + 拉伸回弹"入场：先把指示器放在 (0,0) 隐藏，
+  // 下一帧再推到目标位置，靠 CSS transition 自身完成滑动；
+  // 配合 isStretching 给出水平拉伸回弹。
   nextTick(() => {
-    requestAnimationFrame(() => requestAnimationFrame(() => updateIndicator(true)));
+    // 起点：把指示器放在 (0,0)、宽度 0，等下一帧推到目标
+    indicatorLeft.value = 0;
+    indicatorWidth.value = 0;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        // 推目标位置：非 immediate，让 CSS transition 播滑动 + 触发拉伸回弹
+        updateIndicator(false);
+      });
+    });
   });
-  updateIndicator(true);
+  // 多次兜底（字体/图标异步加载可能改变 tab 宽度）
   setTimeout(() => updateIndicator(true), 60);
   setTimeout(() => updateIndicator(true), 200);
   setTimeout(() => updateIndicator(true), 500);

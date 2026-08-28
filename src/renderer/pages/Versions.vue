@@ -297,7 +297,7 @@ onUnmounted(() => {
       <button
         @click="loadVersions(true)"
         :disabled="store.busy || !hasGitRepo"
-        class="btn-ghost pill h-11 px-6 flex items-center gap-2 text-[13px]"
+        class="btn-xform-slide btn-ghost pill h-11 px-6 flex items-center gap-2 text-[13px]"
       >
         <RefreshCw :stroke-width="1.5" class="w-4 h-4" :class="store.busy && 'animate-spin'" />
         刷新版本列表
@@ -323,7 +323,7 @@ onUnmounted(() => {
         <button
           @click="initRepo"
           :disabled="store.busy"
-          class="btn-solid h-10 px-4 text-[12.5px] flex items-center gap-2 shrink-0"
+          class="btn-xform-slide btn-solid h-10 px-4 text-[12.5px] flex items-center gap-2 shrink-0"
         >
           <GitBranch :stroke-width="2" class="w-4 h-4" />
           {{ store.busy ? "初始化中" : "初始化 Git 仓库" }}
@@ -426,7 +426,7 @@ onUnmounted(() => {
           <button
             @click="doUpdate"
             :disabled="store.busy || !selected || !hasGitRepo"
-            class="btn-solid w-full h-12 text-[14px]"
+            class="btn-xform-slide btn-solid w-full h-12 text-[14px]"
           >
             <Check class="icon-emph w-4 h-4" />
             {{ store.busy ? "执行中" : "开始升级" }}

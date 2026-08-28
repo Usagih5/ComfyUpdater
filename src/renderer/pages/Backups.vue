@@ -3,12 +3,69 @@ import { ref, onMounted } from "vue";
 import { store } from "../store";
 import LogPanel from "../components/LogPanel.vue";
 import { invoke, subscribeLogs, subscribeProgress } from "../composables/useApi";
-import { Archive, RotateCcw, Trash2, Clock, ArrowUpRight, Plus, XCircle } from "lucide-vue-next";
+import { Archive, RotateCcw, Trash2, Clock, ArrowUpRight, Plus, XCircle, Eraser } from "lucide-vue-next";
 
 const props = defineProps<{ refresh: () => void }>();
 const busyId = ref<string>("");
 const creating = ref(false);
 const cancelling = ref(false);
+
+// 孤儿备份：备份中断留下、manifest 中无登记的半成品目录
+const orphans = ref<{ id: string; sizeBytes: number }[]>([]);
+const scanning = ref(false);
+const cleaning = ref(false);
+
+function fmtBytes(n: number): string {
+  if (!n) return "0 B";
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), u.length - 1);
+  return `${(n / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${u[i]}`;
+}
+
+const orphansTotal = () => orphans.value.reduce((s, o) => s + o.sizeBytes, 0);
+
+async function scanOrphans() {
+  try {
+    orphans.value = await invoke("listOrphanBackups");
+  } catch {
+    orphans.value = [];
+  }
+}
+
+async function cleanOrphans() {
+  if (cleaning.value || !orphans.value.length) return;
+  const n = orphans.value.length;
+  const size = fmtBytes(orphansTotal());
+  if (!confirm(`将删除 ${n} 个残留备份目录（共 ${size}）。\n\n这些是备份中断留下的半成品，清单中无记录，删除后无法恢复。\n\n确定继续吗？`)) {
+    return;
+  }
+  cleaning.value = true;
+  store.pushLog({ time: "", level: "info", text: `>>> 清理残留备份（${n} 个）` });
+  try {
+    const res = await invoke("cleanOrphanBackups");
+    store.pushLog({
+      time: "",
+      level: "info",
+      text: `清理完成：删除 ${res.cleaned} 个，释放 ${fmtBytes(res.freedBytes)}`,
+    });
+    if (res.cleaned < n) {
+      store.pushLog({
+        time: "",
+        level: "warn",
+        text: `${n - res.cleaned} 个目录删除失败（可能正被占用），请稍后重试`,
+      });
+    }
+  } catch (e: any) {
+    store.pushLog({ time: "", level: "error", text: `清理失败: ${e?.message || e}` });
+  } finally {
+    cleaning.value = false;
+    await scanOrphans();
+  }
+}
+
+onMounted(() => {
+  scanOrphans();
+});
 
 async function createBackup() {
   if (creating.value || busyId.value) return;
@@ -30,6 +87,8 @@ async function createBackup() {
     store.backups = await invoke("listBackups");
   } catch (e: any) {
     store.pushLog({ time: "", level: "error", text: `手动备份失败: ${e?.message || e}` });
+    // 备份失败很可能留下半成品目录，立即重扫让"清理残留"按钮出现
+    await scanOrphans();
   } finally {
     store.finishProgress();
     unsub();
@@ -39,7 +98,9 @@ async function createBackup() {
 }
 
 async function cancelBackup() {
-  if (!creating.value || cancelling.value) return;
+  // 不再要求 creating=true：HMR 后组件状态会重置，但 store.progress.active
+  // 仍反映主进程真实状态，必须允许从「看似 idle」的中断中恢复中止。
+  if (cancelling.value) return;
   cancelling.value = true;
   store.pushLog({ time: "", level: "warn", text: ">>> 请求中止备份..." });
   try {
@@ -47,6 +108,8 @@ async function cancelBackup() {
     store.pushLog({ time: "", level: "info", text: "已中止，未完成的备份片段已删除" });
     // 中止后刷新列表，确认半成品已被清理
     store.backups = await invoke("listBackups");
+    // 被 kill 的 7z 可能来不及清理目录，重扫以便出现"清理残留"
+    await scanOrphans();
   } catch (e: any) {
     store.pushLog({ time: "", level: "error", text: `中止异常: ${e?.message || e}` });
   } finally {
@@ -124,10 +187,11 @@ onMounted(async () => {
         <p class="text-paper-dim text-[13px] mt-1">整目录备份（含 python 依赖环境），一键回滚到任意时间点</p>
       </div>
       <button
-        v-if="!creating"
+        v-if="!store.progress.active"
         v-reveal="{ variant: 'slide-left' }"
         @click="createBackup"
-        class="btn-solid h-11 px-5 text-[13px] flex items-center gap-2"
+        :disabled="!!busyId"
+        class="btn-xform-slide btn-solid h-11 px-5 text-[13px] flex items-center gap-2"
       >
         <Plus :stroke-width="2" class="w-4 h-4" />
         手动新增备份
@@ -141,6 +205,19 @@ onMounted(async () => {
       >
         <XCircle :stroke-width="2" class="w-4 h-4" />
         {{ cancelling ? "中止中" : "中止备份" }}
+      </button>
+
+      <!-- 清理残留：仅在扫描到孤儿备份时出现 -->
+      <button
+        v-if="orphans.length > 0 && !store.progress.active"
+        v-reveal="{ variant: 'slide-left' }"
+        @click="cleanOrphans"
+        :disabled="cleaning"
+        class="btn-ghost h-11 px-5 text-[13px] flex items-center gap-2 !text-warn border-warn/40"
+        :title="`备份中断残留的半成品目录，共 ${fmtBytes(orphansTotal())}`"
+      >
+        <Eraser :stroke-width="2" class="w-4 h-4" />
+        {{ cleaning ? "清理中" : `清理残留 (${orphans.length})` }}
       </button>
     </div>
 
@@ -177,7 +254,7 @@ onMounted(async () => {
               v-reveal="{ variant: 'slide-left' }"
               @click="restore(b.id)"
               :disabled="!!busyId"
-              class="btn-solid flex-1 h-11 text-[13px]"
+              class="btn-xform-slide btn-solid flex-1 h-11 text-[13px]"
             >
               <RotateCcw :stroke-width="2" class="w-3.5 h-3.5" />
               {{ busyId === b.id ? "还原中" : "还原" }}

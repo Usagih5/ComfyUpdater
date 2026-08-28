@@ -546,16 +546,21 @@
   height: 100%;
   width: 100%;
   object-fit: cover;
-  opacity: 0.42;
+  /* 视频自身透明度从 0.42 调到 0.25 —— 在 0.78 暗化层下
+     实际可见度 ≈ 0.06，仅保留极隐约的氛围纹理，文字与卡片对比度提升 */
+  opacity: 0.25;
 }
 /* 暗化遮罩：保证上方卡片/文字可读（lumen 用纯黑叠加） */
 .lumen-stage::after {
   content: "";
   position: absolute;
   inset: 0;
+  /* 暗化层从 0.62 加深到 0.78 均匀暗化。
+     0.62 时背景视频（lumen 水母/纹理）仍清晰可见，文字与背景混在一起
+     观感发糊；0.78 后视频几乎不可见，文字对比度显著提升。 */
   background:
-    radial-gradient(60% 50% at 50% 0%, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0.72) 100%),
-    linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0.35) 45%, rgba(0, 0, 0, 0.7) 100%);
+    radial-gradient(60% 50% at 50% 0%, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0.82) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.78) 50%, rgba(0, 0, 0, 0.78) 100%);
 }
 /* 网格线（lumen bg-white/[0.04]） */
 .lumen-grid-v {
@@ -765,12 +770,16 @@
 .reveal-anim.reveal-slide-left {
   animation-name: reveal-slide-left;
 }
-/* 仅 transform/opacity 的 tab 同款滑入（用于已在 opacity 淡入父级内的按钮，
-   避免被父级 opacity 二次削弱导致「闪一下」） */
+/* tab 同款「从左到右滑动 + 水平拉伸回弹」入场。
+   与 tab 指示器保持一致的时序：
+     · 起点 scaleX 为 1（正常尺寸），不做「压扁」——否则会多出一段
+       「压扁→撑大→收回」，观感与 tab 的「滑到位再轻微回弹」不同；
+     · 滑行至 +4px（略微冲过头）时拉伸到 1.08，再回弹收回到 0 / scaleX 1；
+     · opacity 全程为 1：避免与父级 opacity 淡入相乘导致「只看到回弹」 */
 @keyframes reveal-slide-xform {
-  from { opacity: 0; transform: translateX(-20px) scaleX(0.92); }
-  50%  { opacity: 1; transform: translateX(3px) scaleX(1.05); }
-  to   { opacity: 1; transform: translateX(0) scaleX(1); }
+  from { opacity: 1; transform: translateX(-24px) scaleX(1); }
+  50%  { opacity: 1; transform: translateX(4px)  scaleX(1.08); }
+  to   { opacity: 1; transform: translateX(0)     scaleX(1); }
 }
 .btn-xform-slide {
   animation: reveal-slide-xform 0.5s cubic-bezier(0.34, 1.56, 0.5, 1) both;

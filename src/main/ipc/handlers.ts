@@ -354,6 +354,16 @@ export function registerHandlers(): void {
     return true;
   });
 
+  // 扫描孤儿备份（只读，供 UI 展示后由用户确认再删）
+  ipcMain.handle("listOrphanBackups", () => {
+    return backup.listOrphanBackups(currentSettings.rootDir);
+  });
+
+  // 清理孤儿备份
+  ipcMain.handle("cleanOrphanBackups", () => {
+    return backup.cleanOrphanBackups(currentSettings.rootDir);
+  });
+
   // 手动创建整目录备份（支持中止）
   ipcMain.handle("createManualBackup", async (): Promise<BackupManifest> => {
     const log = makeLogger("manual-backup");

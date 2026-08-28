@@ -75,18 +75,29 @@ export async function detectTorch(settings: AppSettings): Promise<string> {
     /* 落到异步探测 */
   }
   // 兜底：异步跑 python（不再用同步阻塞）
-  const res = await execFileAsync(
-    pythonExe(settings),
-    ["-c", "import torch; print(torch.__version__)"],
-    { cwd: settings.rootDir, env: buildEnv(settings), timeout: 30000 }
-  );
-  return res.code === 0 ? res.stdout.trim() : "";
+  // 必须 try/catch：execFileAsync 在 spawn 阶段失败（python.exe 缺失、损坏、
+  // 被占用）时是 reject 而非返回非 0 code，异常会一路冒泡让整个备份失败。
+  // torch 版本只是元信息，探测不到应返回空串，绝不能阻断备份。
+  try {
+    const res = await execFileAsync(
+      pythonExe(settings),
+      ["-c", "import torch; print(torch.__version__)"],
+      { cwd: settings.rootDir, env: buildEnv(settings), timeout: 30000 }
+    );
+    return res.code === 0 ? res.stdout.trim() : "";
+  } catch {
+    return "";
+  }
 }
 
 // 探测 python 版本（异步，不阻塞主进程）
 export async function detectPython(settings: AppSettings): Promise<string> {
-  const res = await execFileAsync(pythonExe(settings), ["--version"], {
-    timeout: 10000,
-  });
-  return res.code === 0 ? res.stdout.trim() : "";
+  try {
+    const res = await execFileAsync(pythonExe(settings), ["--version"], {
+      timeout: 10000,
+    });
+    return res.code === 0 ? res.stdout.trim() : "";
+  } catch {
+    return "";
+  }
 }

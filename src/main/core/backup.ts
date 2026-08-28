@@ -404,6 +404,60 @@ export async function deleteBackup(rootDir: string, backupId: string): Promise<v
   writeManifests(rootDir, list);
 }
 
+// 扫描「孤儿备份」：磁盘上有 bk_ 目录、但 manifest 里没有登记。
+//
+// 成因：备份是先拷贝文件、最后才写 manifest。一旦中途被杀（进程崩溃、
+// 强退、dev 模式的 HMR 重置），半成品目录就留在磁盘上。
+// 它不出现在备份列表里，deleteBackup 也删不掉（依赖 manifest 过滤），
+// 于是白白占着空间 —— 只能靠这里扫描出来。
+//
+// 只读不删，供 UI 先展示再让用户确认。
+export async function listOrphanBackups(
+  rootDir: string
+): Promise<{ id: string; sizeBytes: number }[]> {
+  const root = backupRoot(rootDir);
+  if (!existsSync(root)) return [];
+
+  const known = new Set(readManifests(rootDir).map((m) => m.id));
+  const out: { id: string; sizeBytes: number }[] = [];
+
+  let entries;
+  try {
+    entries = await fsPromises.readdir(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  for (const e of entries) {
+    // 三重保险，避免误删：必须是目录、必须是 bk_ 前缀、必须不在 manifest 中
+    if (!e.isDirectory()) continue;
+    if (!e.name.startsWith("bk_")) continue;
+    if (known.has(e.name)) continue;
+    out.push({ id: e.name, sizeBytes: await dirSize(join(root, e.name)) });
+  }
+  return out;
+}
+
+// 清理孤儿备份目录。只删 listOrphanBackups 扫出来的目标。
+export async function cleanOrphanBackups(
+  rootDir: string
+): Promise<{ cleaned: number; freedBytes: number }> {
+  const orphans = await listOrphanBackups(rootDir);
+  let cleaned = 0;
+  let freedBytes = 0;
+  for (const o of orphans) {
+    const dir = join(backupRoot(rootDir), o.id);
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      cleaned++;
+      freedBytes += o.sizeBytes;
+    } catch {
+      // 删不掉（如被 7z 子进程占用）就跳过，下次再来
+    }
+  }
+  return { cleaned, freedBytes };
+}
+
 // 7z 进度行（配合 -bsp1）形如 " 42% 1234 + path\\to\\file"，
 // 刷新时用 \r 覆盖同一行，因此需按 \r 与 \n 同时切分。
 const PERCENT_RE = /(\d{1,3})\s*%/;

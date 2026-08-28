@@ -200,7 +200,7 @@ onActivated(replayDashStagger);
                 <!-- 标题标签（折线拐角处） -->
                 <div class="terminal-label">
                   <div class="terminal-tag">[ TERMINAL_DEVICE ]</div>
-                  <p class="terminal-desc">捕获本机 CPU / GPU / 内存 / 温度实时数据</p>
+                  <p class="terminal-desc">终端设备枢纽</p>
                 </div>
 
                 <!-- 折线连接器 -->
@@ -478,8 +478,8 @@ onActivated(replayDashStagger);
 }
 .terminal-label {
   position: absolute;
-  top: 0;
-  left: -42%;
+  top: 4px;
+  left: -22%;
   max-width: 45%;
   pointer-events: auto;
 }
@@ -499,7 +499,7 @@ onActivated(replayDashStagger);
   font-size: 10px;
   line-height: 14px;
   color: rgb(var(--c-paper) / 0.35);
-  text-align: left;
+  text-align: center;
 }
 .terminal-wire {
   position: absolute;
