@@ -1,8 +1,8 @@
 import { existsSync } from "fs";
 import { join } from "path";
-import { AppSettings, DetectResult } from "../../shared/types.js";
+import { AppSettings, DetectResult, ProtectionCheck } from "../../shared/types.js";
 import { pythonExe } from "./pip.js";
-import { isGitRepo, currentRef, getRemoteUrl, gitDirPath } from "./git.js";
+import { isGitRepo, currentRef, getRemoteUrl, gitDirPath, gitDir } from "./git.js";
 import { detectTorch, detectPython } from "./pip.js";
 
 export async function detect(settings: AppSettings): Promise<DetectResult> {
@@ -64,7 +64,86 @@ export async function detect(settings: AppSettings): Promise<DetectResult> {
     }
   }
 
-  result.valid = result.hasPython && result.hasGitRepo && result.hasUpdateScripts;
+  // 数据目录保护检查（升级前最重要的安全自检）
+  // 升级/回滚会执行 git clean -fd，数据目录之所以安全，完全依赖 .gitignore。
+  // 一旦 .gitignore 漏配（或目录被 git 跟踪），clean 就会把模型/出图/工作流删掉。
+  // 这里用 --dry-run 预演一次，把风险在升级前暴露出来。
+  if (result.hasGitRepo) {
+    const chk = await checkDataDirProtection(settings);
+    result.protectionCheck = chk;
+    if (!chk.ok) {
+      // 检查没跑成 ≠ 安全。必须如实告知，绝不能显示「已受保护」。
+      result.issues.push(`数据目录保护状态未知：${chk.error || "检查未能执行"}`);
+      result.issues.push("   升级前请点击版本页的「立即检查」按钮重试，或手动备份数据目录");
+      result.dataDirsProtected = undefined; // 未知，不谎报安全
+    } else if (chk.risky.length > 0) {
+      result.issues.push(`⚠ 数据目录未受保护，升级时可能被删除: ${chk.risky.join("、")}`);
+      result.issues.push("   请先在 ComfyUI 目录补好 .gitignore，或手动备份这些目录后再升级");
+      result.dataDirsProtected = false;
+    } else {
+      result.dataDirsProtected = true;
+      result.issues.push("数据目录已受 .gitignore 保护 ✓（模型/出图/工作流/节点不会被删除）");
+    }
+  }
+
+  result.valid =
+    result.hasPython &&
+    result.hasGitRepo &&
+    result.hasUpdateScripts &&
+    result.dataDirsProtected !== false;
   return result;
+}
+
+// 需要被 .gitignore 保护的数据目录（与 backup.EXCLUDE_DIRS 保持一致的语义）
+const DATA_DIRS = ["models", "output", "input", "user", "custom_nodes"];
+
+// 用 git clean -fd --dry-run 预演，找出"会被删除"的数据文件。
+// 用 git clean -fd --dry-run 预演，判断数据目录是否安全。
+// ok=false 与 risky=[] 含义完全不同：
+//   ok=true,  risky=[] → 确实安全
+//   ok=false, risky=[] → 检查没跑成，不代表安全（UI 必须区别对待）
+export async function checkDataDirProtection(
+  settings: AppSettings
+): Promise<ProtectionCheck> {
+  // 必须用工作目录（ComfyUI 子目录）作为 cwd，不能用 .git 目录。
+  // gitDirPath() 返回的是 ".../ComfyUI/.git"，在 .git 目录下执行 git 命令
+  // 会失败，异常若被静默吞掉将永远返回「无风险」——假阴性比不检查更危险。
+  const workDir = gitDir(settings.rootDir);
+  if (!existsSync(workDir)) {
+    return { ok: false, risky: [], error: `目录不存在: ${workDir}` };
+  }
+
+  const { execFile } = await import("child_process");
+  const { promisify } = await import("util");
+  const execFileAsync = promisify(execFile);
+
+  let stdout = "";
+  try {
+    const res = await execFileAsync("git", ["clean", "-fd", "--dry-run"], {
+      cwd: workDir,
+      encoding: "utf-8",
+      windowsHide: true,
+      timeout: 30_000,
+    });
+    stdout = String(res.stdout || "");
+  } catch (e: any) {
+    return { ok: false, risky: [], error: e?.message || "git clean 执行失败" };
+  }
+
+  const risky = new Set<string>();
+  const samples: string[] = [];
+  for (const raw of stdout.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    // git clean --dry-run 输出形如 "Would remove models/checkpoints/x.safetensors"
+    const m = line.match(/Would remove\s+(.+)$/i);
+    const target = m ? m[1] : line;
+    const first = target.split(/[\\/]/)[0];
+    if (DATA_DIRS.includes(first)) {
+      risky.add(first + "/");
+      if (samples.length < 5) samples.push(target);
+    }
+  }
+  return { ok: true, risky: Array.from(risky), samples };
 }
 

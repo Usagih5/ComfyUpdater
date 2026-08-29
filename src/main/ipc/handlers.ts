@@ -1,5 +1,5 @@
 import { ipcMain, IpcMainInvokeEvent, BrowserWindow } from "electron";
-import { AppSettings, BackupManifest, VersionInfo, DetectResult, StatusSnapshot, LogEntry, SystemInfo } from "../../shared/types.js";
+import { AppSettings, BackupManifest, VersionInfo, DetectResult, StatusSnapshot, LogEntry, SystemInfo, ProtectionCheck } from "../../shared/types.js";
 import * as git from "../core/git.js";
 import * as pip from "../core/pip.js";
 import * as backup from "../core/backup.js";
@@ -134,6 +134,11 @@ export function registerHandlers(): void {
 
   // 探测（带缓存 + 并发去重）
   ipcMain.handle("detect", (): Promise<DetectResult> => detectCached(currentSettings));
+
+  // 立即检查数据目录保护状态（跳过缓存，用于用户手动触发的「立即检查」）
+  ipcMain.handle("checkProtection", (): Promise<ProtectionCheck> =>
+    detector.checkDataDirProtection(currentSettings)
+  );
 
   // 系统硬件信息（CPU/GPU/内存/温度）- 带 2s 短缓存 + 并发去重
   ipcMain.handle("getSystemInfo", (): Promise<SystemInfo> => systemInfoCached());

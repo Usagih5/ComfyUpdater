@@ -16,6 +16,9 @@ const api = {
   // 孤儿备份：备份中断残留、manifest 中无登记的半成品目录
   listOrphanBackups: () => ipcRenderer.invoke("listOrphanBackups"),
   cleanOrphanBackups: () => ipcRenderer.invoke("cleanOrphanBackups"),
+
+  // 立即检查数据目录保护状态（用户手动触发，跳过缓存）
+  checkProtection: () => ipcRenderer.invoke("checkProtection"),
   launch: (mode: "gpu" | "cpu") => ipcRenderer.invoke("launch", mode),
   windowControl: (action: "minimize" | "maximize" | "close") =>
     ipcRenderer.invoke("windowControl", action),

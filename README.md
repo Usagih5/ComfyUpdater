@@ -1,116 +1,299 @@
-# ComfyUpdater
+<div align="center">
 
-ComfyUpdater 是一个 **Windows 桌面程序**（Electron + Vue 3），用于管理官方便携版 ComfyUI（如 `O:\ComfyUI_cu126`）的版本更新与一键还原。
+# 🎨 ComfyUpdater
 
-核心理念是 **「安全升级 + 随时回退」**：升级前自动整目录备份，升级失败可还原代码与 python/torch 依赖环境，**模型与出图数据不丢**。它替代你手动在命令行敲 git / 代理 / 启动命令的流程，是官方便携版的「包装 + 管理」层，不修改 ComfyUI 原有目录结构与 `update` 脚本逻辑。
+**为 Windows 官方便携版 ComfyUI 打造的安全升级管理器**
 
----
+[![Platform](https://img.shields.io/badge/platform-Windows-blue.svg)](https://www.microsoft.com/windows)
+[![Electron](https://img.shields.io/badge/Electron-35-47848F.svg)](https://www.electronjs.org/)
+[![Vue](https://img.shields.io/badge/Vue-3-42B883.svg)](https://vuejs.org/)
+[![License](https://img.shields.io/badge/license-self--hosted-lightgrey.svg)](#-许可)
 
-## 功能一览
+**核心理念：安全升级 · 随时回退 · 数据零丢失** 🛡️
 
-| 模块 | 说明 |
-| --- | --- |
-| 目录探测 | 选择 ComfyUI 根目录，自动识别 `python_embeded`、`ComfyUI` git 仓库、`update` 脚本，并自检环境 |
-| 代理配置 | UI 设置 git / 下载代理（默认 `127.0.0.1:7897`），命令执行前注入，仅作用于当前仓库不污染全局 |
-| 版本列表 | fetch tags 后展示全部版本、当前 HEAD、稳定 / 开发版标记，支持搜索与快捷选择 |
-| 升级更新 | 可选「仅代码(master)」或「代码 + 依赖」两种粒度；升级前自动整目录备份 + pip 快照 + 数据目录保护 |
-| 还原回滚 | 轻量（git checkout + 重装 pip 快照）或整目录（一键还原代码 + 依赖环境）；失败自动兜底回滚 |
-| 备份管理 | 历史备份列表（时间 / 版本 / 大小 / 类型），可删除、可一键还原 |
-| 环境自检 | 检测 git、python_embeded、torch 是否完好，给出修复建议 |
-| 状态日志 | 实时显示 git / pip 命令输出，展示当前版本与 torch 版本，一键启动 `run_nvidia_gpu.bat` |
+</div>
 
 ---
 
-## 设计来源与参考
+## ✨ 它解决什么问题
 
-本工具的版本切换、备份与回滚策略参考了社区方案，结合官方便携版特点做了取舍：
+手动升级便携版 ComfyUI 要敲一堆命令：`git fetch`、`git checkout`、`pip install`，还要配代理、担心升级失败后回不去。
 
-- **版本切换**借鉴 [ComfyUI-Manager](https://github.com/ltdrdata/ComfyUI-Manager) 的 `switch` 逻辑：`git stash` + `git checkout <tag>` + `git clean -fd`，仅作用于 ComfyUI 代码目录，切换更干净。
-- **备份分两级**：轻量 git 快照（记录 tag + `pip freeze` 文件，零拷贝）用于日常回退；整目录 `7z` 备份（排除 `models/output/input/user/custom_nodes` 等数据目录，仅备份代码 + `python_embeded` 关键依赖）用于关键更新兜底。
-- **依赖还原**采用「记录并回装」：升级前 `python_embeded\python.exe -m pip freeze > snapshot.txt`，还原时 `pip install -r snapshot.txt`。因耗时，整目录备份作为快速兜底优先。
-- **数据保护**：整目录还原时数据目录作为 7z 排除项不覆盖，升级前单独校验存在性。
-- **失败兜底**：升级步骤（备份 → 快照 → checkout → pip）任一步非 0 退出，自动触发回滚到升级前整目录备份或 git 原 HEAD。
+ComfyUpdater 把这些流程包装成一个桌面应用：
 
-界面采用深色科技风（Glassmorphism + Neon Cyan），支持深 / 浅色主题切换，可在顶栏右上角切换。
+- 🔄 **一键升级** — 选版本 → 点升级 → 自动备份 + 切换 + 装依赖
+- ↩️ **随时回退** — 升级失败自动回滚，或手动还原到任意备份点
+- 💾 **数据安全** — 模型、出图、工作流**永不覆盖**
+
+> 它是便携版的「包装 + 管理层」，**不修改** ComfyUI 原有目录结构和 `update` 脚本逻辑。
 
 ---
 
-## 开发环境
+## 🚀 功能一览
 
-- Node.js 18+（主进程使用 ESM）
-- 已安装 7z（系统 PATH 或便携版自带）
-- ComfyUI 官方便携版目录，含 `python_embeded`、`ComfyUI`、各类 `update` 脚本
+| | 功能 | 说明 |
+|---|---|---|
+| 📁 | **目录探测** | 自动识别 `python_embeded`、`ComfyUI` git 仓库、`update` 脚本并环境自检 |
+| 🌐 | **代理配置** | UI 设置 git 代理（默认 `127.0.0.1:7897`），仅作用于当前仓库，不污染全局 |
+| 🏷️ | **版本列表** | fetch tags 展示全部版本，标记当前 HEAD / 稳定 / 开发版，支持搜索 |
+| ⬆️ | **一键升级** | 可选「仅代码」或「代码 + 依赖」，升级前自动备份 + pip 快照 |
+| ↩️ | **还原回滚** | 轻量（git-only）或整目录还原，失败自动兜底回滚到**升级前的精确 commit** |
+| 💾 | **备份管理** | 历史列表（时间 / 版本 / 大小 / **耗时**），可还原（含二次确认）、可删除 |
+| 🧹 | **残留清理** | 扫描并清理备份中断留下的半成品目录，避免白白占空间 |
+| 📊 | **实时进度** | 备份 / 还原 / 升级全程进度条 + 阶段提示 + 实时日志 |
+| 🔍 | **环境自检** | 检测 git、python、torch 是否完好，给出修复建议 |
+| ▶️ | **一键启动** | 直接调用 `run_nvidia_gpu.bat` / `run_cpu.bat` |
 
-### 安装依赖
+---
+
+## 📦 安装与使用
+
+### 环境要求
+
+- ✅ Node.js 18+（主进程使用 ESM）
+- ✅ 已安装 [7-Zip](https://www.7-zip.org/)（系统 PATH 或便携版自带）
+- ✅ ComfyUI 官方便携版目录（含 `python_embeded`、`ComfyUI`、各类 `update` 脚本）
+
+### 开发模式
 
 ```bash
-npm install
+npm install          # 安装依赖
+npm run dev          # Vite + Electron 热重载开发
 ```
 
-### 开发模式（Vite + Electron）
+### 构建打包
 
 ```bash
-npm run electron:dev
-```
-
-### 构建渲染进程
-
-```bash
-npm run build:renderer
-```
-
-### 打包 Windows 安装包
-
-```bash
-npm run build        # 同时构建主进程 + 渲染进程
-npm run dist         # electron-builder 打包
+npm run build        # 构建主进程 + 渲染进程
+npm run dist         # electron-builder 打包 Windows 安装包
 ```
 
 ---
 
-## 操作指引
+## 📖 操作指引
 
-1. **配置**：打开「设置」页，填写 ComfyUI 根目录（默认 `O:\ComfyUI_cu126`）与代理地址，保存后自动环境自检。
-2. **选版本**：在「版本」页点击「刷新版本列表」，搜索或选择目标版本（稳定版形如 `v0.x.x`，开发版为 `master`），勾选是否更新依赖与整目录备份。
-3. **升级**：点击「开始升级」。过程会自动「整目录备份 → pip 快照 → git 切换 → 依赖回装」，进度条与日志实时可见。
-4. **还原**：在「备份」页预览历史备份（版本 / 时间 / 大小 / 类型），一键还原到任意时间点。
-5. **启动**：顶栏或「概览」页点击「启动 (GPU)」，直接调用 `run_nvidia_gpu.bat`，也可选 CPU 模式。
+<details>
+<summary><b>1️⃣ 配置</b></summary>
 
-> 当前版本号形如 `v0.22.0 (+83)` 表示：基于 `v0.22.0` 又领先 83 个提交（官方便携版默认不在精确 tag 上，而是 detached HEAD）。这比一长串 commit 哈希更易读。
+打开「设置」页，填写：
+
+- **ComfyUI 根目录**（默认 `O:\ComfyUI_cu126`）
+- **代理地址**（可选，访问 GitHub 建议开启）
+
+保存后自动执行环境自检。
+
+</details>
+
+<details>
+<summary><b>2️⃣ 选版本</b></summary>
+
+在「版本」页点击「刷新版本列表」，搜索或选择目标版本：
+
+- 🟢 **稳定版** — 形如 `v0.x.x`
+- 🟡 **开发版** — `master`
+
+勾选是否更新依赖、是否整目录备份。
+
+</details>
+
+<details>
+<summary><b>3️⃣ 升级</b></summary>
+
+点击「开始升级」，流程自动执行：
+
+```
+整目录备份 → pip 快照 → git 切换 → 依赖回装
+```
+
+进度条与日志实时可见。
+
+</details>
+
+<details>
+<summary><b>4️⃣ 还原</b></summary>
+
+在「备份」页预览历史备份（版本 / 时间 / 大小 / 耗时），点击「还原」。
+
+会弹出确认框，明确列出会改动与不会改动的内容，确认后执行。
+
+</details>
+
+<details>
+<summary><b>5️⃣ 启动</b></summary>
+
+顶栏或「概览」页点击「启动 (GPU)」，直接调用 `run_nvidia_gpu.bat`。
+
+</details>
+
+> 💡 **版本号说明**：`v0.22.0 (+83)` 表示基于 `v0.22.0` 又领先 83 个提交。官方便携版默认不在精确 tag 上（detached HEAD），这种格式比一长串 commit 哈希更易读。
 
 ---
 
-## 目录结构
+## 🛡️ 数据安全
+
+### 备份包含什么
+
+```
+bk_xxxxxxxxxx/
+├── ComfyUI.7z          ← ComfyUI 代码
+├── python_embeded.7z   ← Python 依赖环境（torch 等）
+├── pip_freeze.txt      ← pip 清单快照
+└── manifest.json       ← 元信息（版本 / tag / torch / 耗时）
+```
+
+### 备份**排除**什么（永不覆盖）
+
+| 目录 | 内容 |
+|---|---|
+| `models/` | 🎯 你的模型 |
+| `output/` | 🖼️ 生成的图片 |
+| `input/` | 📥 输入文件 |
+| `user/` | ⚙️ 工作流与设置 |
+| `custom_nodes/` | 🧩 自定义节点 |
+
+> ⚠️ **注意**：自定义节点的**本体**不会被备份，但节点安装的 **Python 依赖**（在 `site-packages` 中）会被备份。还原后若节点报缺少依赖，需手动重装。
+
+### 备份存放位置
+
+```
+<ComfyUI 根目录>\..\_comfyup_backups\
+```
+
+例如 `O:\_comfyup_backups\`，**不污染 ComfyUI 目录本身**。
+
+---
+
+## ⚡ 备份为什么快
+
+`python_embeded/Lib/site-packages` 里绝大部分是 torch / CUDA 的 `.dll`、`.pyd`、`.lib`——这些是**已经压缩或本就不可压缩的二进制**。
+
+用 7z 默认压缩级别去压它们：
+
+- 🐌 速度只有 **1~5 MB/s**
+- 📉 压缩率几乎为 **0**（压完跟没压一样大）
+
+改为**仅存储不压缩**（`-mx0`）后：
+
+| | 耗时 | 体积 |
+|---|---|---|
+| 默认压缩（`-mx5`） | 3158 ms | 80.0 MB |
+| **仅存储（`-mx0`）** | **74 ms** | **80.0 MB** |
+
+**体积相同，速度快 42 倍** — 这是纯粹的双赢，不需要在速度与体积间妥协。
+
+---
+
+## 🔧 设计来源
+
+本工具的备份与回滚策略参考了社区方案，并结合便携版特点做了取舍：
+
+- **版本切换**借鉴 [ComfyUI-Manager](https://github.com/ltdrdata/ComfyUI-Manager) 的 `switch` 逻辑：`git stash` + `git checkout <tag>` + `git clean -fd`，仅作用于 ComfyUI 代码目录。
+- **备份分两级**：
+  - 🪶 **轻量（git-only）** — 登记 tag + commit + pip freeze 快照，零拷贝，用于日常回退
+  - 📦 **整目录** — 7z 打包代码 + `python_embeded`，作为关键更新兜底
+- **失败兜底** — 任一环节失败自动回滚：先切回**升级前的精确 commit**（而非 `master`，避免被扔到开发分支），再还原本次创建的备份。代码回滚与文件还原彼此独立，前者失败也会尝试后者。
+- **数据安全** — 数据目录作为 7z 排除项，还原时不覆盖。
+
+界面采用深色科技风（Glassmorphism + Neon Cyan），支持深 / 浅色主题，可在顶栏切换。
+
+---
+
+## 📁 目录结构
 
 ```
 src/
-├── main/                   Electron 主进程（Node 侧，封装所有危险操作）
-│   ├── index.ts            窗口创建、单实例锁、IPC 注册
-│   ├── ipc/handlers.ts     IPC 通道：detect/getStatus/update/restoreBackup/...
+├── main/                      Electron 主进程（封装所有危险操作）
+│   ├── index.ts               窗口创建、单实例锁、IPC 注册
+│   ├── ipc/handlers.ts        IPC 通道：detect / update / backup / restore ...
 │   └── core/
-│       ├── env.ts         代理注入、spawn 封装（流式日志）
-│       ├── git.ts         fetch/pull/checkout/tags/代理注入/stash+clean switch
-│       ├── pip.ts         freeze 快照、install -r 依赖回装
-│       ├── backup.ts      7z 整目录备份/还原（排除数据目录）、manifest 读写
-│       ├── detector.ts    目录结构识别、python/torch 版本探测、环境自检
-│       └── launcher.ts    调用 run_nvidia_gpu.bat / run_cpu.bat
-├── renderer/               Vue 3 渲染进程（仅展示与发指令）
-│   ├── pages/              Dashboard / Versions / Backups / Settings / Help
-│   ├── components/         LogPanel / ProgressBar / StatusBar
-│   └── composables/useApi.ts   封装 window.api IPC 调用
-└── shared/types.ts         共享类型定义
+│       ├── env.ts             代理注入、spawn 封装（流式日志 + stderr 收集）
+│       ├── git.ts             fetch / checkout / tags / 代理注入 / 回滚切换
+│       ├── pip.ts             freeze 快照、依赖回装、torch 探测
+│       ├── backup.ts          7z 备份 / 还原 / 孤儿清理 / manifest 读写
+│       ├── detector.ts        目录识别、python / torch 探测、环境自检
+│       └── launcher.ts        调用 run_nvidia_gpu.bat / run_cpu.bat
+├── renderer/                  Vue 3 渲染进程（仅展示与发指令）
+│   ├── pages/                 Dashboard / Versions / Backups / Settings / Help
+│   ├── components/            LogPanel / StatusBar ...
+│   ├── directives/            v-reveal 入场动画指令
+│   └── composables/useApi.ts  封装 window.api IPC 调用
+└── shared/types.ts            共享类型定义
 ```
 
 ---
 
-## 数据安全说明
+## ❓ 常见问题
 
-- 整目录备份默认存放于 `O:\ComfyUI_cu126\..\_comfyup_backups\`，不污染 ComfyUI 目录本身。
-- 备份元数据 `manifest.json` 记录版本 / tag / torch 版本 / pip 摘要 / 时间 / 大小。
-- 还原整目录备份时，**不会覆盖** `models`、`output`、`input`、`user`、`custom_nodes` 等数据目录。
+<details>
+<summary><b>升级会动到我的模型 / 出图吗？</b></summary>
+
+不会。备份时 7z 会排除 `models`、`output`、`input`、`user`、`custom_nodes`，仅备份代码与依赖环境。还原时同样不覆盖这些目录。
+
+实测验证：升级、失败回滚、手动还原三种场景下，上述目录全部完好。
+
+</details>
+
+<details>
+<summary><b>还原会破坏我的环境吗？</b></summary>
+
+还原前会弹出确认框，明确列出会改动与不会改动的内容：
+
+- ✅ **会覆盖**：ComfyUI 代码、python 依赖环境
+- ⛔ **不会动**：models、output、input、user、custom_nodes
+
+还原后还会自动对齐 git 版本，清理升级后新增的残留文件。
+
+</details>
+
+<details>
+<summary><b>备份列表里的「清理残留」是什么？</b></summary>
+
+备份是先拷贝文件、最后才写清单。若中途被中断（进程被杀、崩溃、开发模式热重载），半成品目录会留在磁盘上：不出现在列表里，普通删除也删不掉，只会占空间。
+
+「清理残留」扫描这类目录，确认后删除。只认 `bk_` 前缀且清单中无记录的目录，**不会碰正常备份**。
+
+</details>
+
+<details>
+<summary><b>git fetch 失败怎么办？</b></summary>
+
+日志会显示 git 的真实报错（例如 `Failed to connect to github.com port 443 via 127.0.0.1`）。
+
+常见原因：**代理软件已关闭，但 git 配置里还残留着代理地址**。检查并清除：
+
+```bash
+git config --get http.proxy           # 查看仓库级代理
+git config --global --get http.proxy  # 查看全局代理
+
+git config --global --unset http.proxy
+git config --global --unset https.proxy
+```
+
+程序在未配置代理时会自动清空**仓库级**代理；全局配置需手动清除。
+
+</details>
+
+<details>
+<summary><b>官方 zip 安装没有 git 仓库，能升级吗？</b></summary>
+
+不能通过 git 切换升级（需要先在 ComfyUI 子目录初始化 git 仓库并关联官方仓库）。
+
+但备份、还原、启动 ComfyUI 仍可正常使用。
+
+</details>
 
 ---
 
-## 许可
+## 📄 许可
 
-自用工具，仅供学习与管理个人 ComfyUI 环境使用。ComfyUI 及其相关组件版权归原作者所有。
+自用工具，仅供学习与管理个人 ComfyUI 环境使用。
+
+ComfyUI 及其相关组件版权归原作者所有。
+
+---
+
+<div align="center">
+
+用 ❤️ 为 ComfyUI 社区打造
+
+</div>

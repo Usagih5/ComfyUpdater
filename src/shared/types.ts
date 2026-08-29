@@ -50,6 +50,18 @@ export interface DetectResult {
   currentTag: string;
   currentCommit: string;
   issues: string[];
+  dataDirsProtected?: boolean; // 数据目录是否被 .gitignore 保护（undefined=未检查/未知）
+  protectionCheck?: ProtectionCheck; // 最近一次保护检查的详细结果
+}
+
+// 数据目录保护检查结果
+// 注意：此接口定义在 shared 层而非 detector.ts —— detector 已 import 本文件，
+// 若在此处 import detector 会形成循环依赖。
+export interface ProtectionCheck {
+  ok: boolean; // true=检查成功执行；false=检查无法执行（结果不可信）
+  risky: string[]; // 处于风险中的数据目录，如 ["models/", "user/"]
+  error?: string; // 检查失败的原因
+  samples?: string[]; // 会被删除的文件路径样例（供用户确认）
 }
 
 export interface StatusSnapshot {
