@@ -707,39 +707,23 @@ onUnmounted(() => {
             <ProgressBar :steps="steps" :current="currentStep" />
           </div>
 
-          <!-- 当前本机版本抽屉：默认一行（标签+版本），点击展开看 tag/commit/日期 -->
-          <button
+          <!-- 当前本机版本：始终直接显示，紧贴升级按钮上方，无折叠 -->
+          <div
             v-if="store.detect?.currentTag"
-            @click="currentDrawerOpen = !currentDrawerOpen"
-            class="w-full text-left px-3 py-2.5 rounded-2xl border border-white/5 bg-white/[0.02] hover:bg-white/[0.04] transition-colors flex items-center justify-between gap-2"
+            class="flex items-center justify-between gap-3 px-1 pt-1 text-[12px] text-paper-faint"
           >
             <span class="flex items-center gap-2 min-w-0">
-              <GitCommit :stroke-width="1.5" class="w-3.5 h-3.5 text-paper-dim shrink-0" />
-              <span class="text-[11px] uppercase tracking-[0.18em] text-paper-faint shrink-0">当前本机</span>
-              <span class="font-mono text-[13px] text-paper truncate">{{ store.detect.currentTag }}</span>
+              <GitCommit :stroke-width="1.5" class="w-3.5 h-3.5 shrink-0" />
+              <span class="text-[11px] uppercase tracking-[0.18em] shrink-0">当前本机</span>
+              <span class="font-mono text-paper truncate">{{ store.detect.currentTag }}</span>
+              <button
+                v-if="store.detect.currentCommit"
+                @click="copyCurrentVersion"
+                class="px-1.5 py-0.5 rounded text-[10px] text-paper-dim hover:text-accent hover:bg-accent/10 transition-colors font-mono shrink-0"
+                title="复制完整 commit hash"
+              >{{ store.detect.currentCommit.slice(0, 8) }} 📋</button>
             </span>
-            <ChevronDown
-              :stroke-width="1.5"
-              class="w-4 h-4 text-paper-dim shrink-0 transition-transform duration-300"
-              :class="currentDrawerOpen ? 'rotate-180' : ''"
-            />
-          </button>
-          <Transition name="drawer">
-            <div
-              v-if="currentDrawerOpen && store.detect?.currentTag"
-              class="px-3 py-2.5 -mt-2 rounded-b-2xl border border-t-0 border-white/5 bg-white/[0.01] text-[11.5px] font-mono text-paper-faint space-y-0.5"
-            >
-              <div>tag: <span class="text-paper-dim">{{ store.detect.currentTag }}</span></div>
-              <div class="flex items-center gap-2">
-                <span class="shrink-0">commit: <span class="text-paper-dim">{{ store.detect.currentCommit?.slice(0, 12) }}</span></span>
-                <button
-                  @click.stop="copyCurrentVersion"
-                  class="px-2 py-0.5 rounded-full text-[10px] text-accent border border-accent/40 hover:bg-accent/10 transition-colors"
-                  title="复制 commit hash"
-                >复制</button>
-              </div>
-            </div>
-          </Transition>
+          </div>
 
           <!-- 阻断时隐藏升级按钮：避免用户忽略红色提示直接点击 -->
           <button
@@ -802,7 +786,7 @@ onUnmounted(() => {
                 :ref="(el) => setItemRef(v.tag, el)"
                 :style="{ transitionDelay: store.busy ? `${Math.min(i, 12) * 24}ms` : '0ms' }"
                 @click="selected = v.tag"
-                class="w-full flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl text-left transition-colors duration-200 cursor-pointer border version-item"
+                class="w-full flex items-center justify-between gap-3 px-4 py-1.5 rounded-xl text-left transition-colors duration-200 cursor-pointer border version-item"
                 :class="selected === v.tag ? 'version-selected' : 'version-idle'"
               >
                 <div class="flex items-center gap-3 min-w-0">
