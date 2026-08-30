@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, promises as fsPromises, writeFileSync, readFileSync, rmSync } from "fs";
-import { join } from "path";
+import { join, basename } from "path";
 import { execFile, spawn, ChildProcess } from "child_process";
 import { AppSettings, BackupManifest } from "../../shared/types.js";
 import { LogFn } from "./env.js";
@@ -109,10 +109,23 @@ export async function createBackup(
   const srcComfy = join(settings.rootDir, "ComfyUI");
   const srcPy = join(settings.rootDir, "python_embeded");
 
-  // 排除列表：使用 7z 递归通配 -xr!名称，匹配归档内相对路径（绝对路径无法匹配）
+  // 排除列表：必须「锚定到归档根目录」，不能用 -xr! 递归通配。
+  //
+  // 【为什么 -xr! 是错的（实测确认的 BUG）】
+  // -xr!models 会匹配归档内「任意层级」名为 models 的目录。ComfyUI 源码里恰好有：
+  //     comfy/ldm/models/autoencoder.py          （VAE 核心加载代码）
+  //     comfy_api/input/{__init__,basic_types,video_types}.py  （API 核心类型定义）
+  // 于是 -xr!models / -xr!input 会把这些【代码文件】连同数据目录一起排除掉，
+  // 备份出来的 ComfyUI 代码是不完整的；一旦升级后新版删改了这些文件，
+  // 还原就再也拿不回来（归档里根本没有），表现为还原后 ComfyUI 起不来。
+  //
+  // 【为什么可以锚定】实测确认：即便传入绝对路径，7z 归档内也只保留最后一层目录名，
+  // 因此归档根恒为 "ComfyUI"。用 -x!ComfyUI\<dir>（非递归）即可精确排除顶层数据目录，
+  // 同时完整保留深层的同名代码目录。
+  const arcRoot = basename(srcComfy);
   const excludeArgs: string[] = [];
   for (const d of EXCLUDE_DIRS) {
-    excludeArgs.push(`-xr!${d}`);
+    excludeArgs.push(`-x!${arcRoot}\\${d}`);
   }
 
   // 报告进度的辅助方法：text 约定为 "百分比|阶段描述"
