@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, promises as fsPromises, writeFileSync, readFileSync, rmSync } from "fs";
+import { existsSync, mkdirSync, promises as fsPromises, writeFileSync, readFileSync, rmSync, renameSync, copyFileSync } from "fs";
 import { join, basename } from "path";
 import { execFile, spawn, ChildProcess } from "child_process";
 import { AppSettings, BackupManifest } from "../../shared/types.js";
@@ -43,20 +43,57 @@ export function manifestPath(rootDir: string): string {
   return join(backupRoot(rootDir), "manifest.json");
 }
 
+// 单个 manifest 文件解析；文件不存在或损坏返回 null（调用方决定如何兜底）
+function parseManifestFile(p: string): BackupManifest[] | null {
+  try {
+    if (!existsSync(p)) return null;
+    return JSON.parse(readFileSync(p, "utf-8")) as BackupManifest[];
+  } catch {
+    return null;
+  }
+}
+
 export function readManifests(rootDir: string): BackupManifest[] {
   const mp = manifestPath(rootDir);
-  if (!existsSync(mp)) return [];
-  try {
-    return JSON.parse(readFileSync(mp, "utf-8")) as BackupManifest[];
-  } catch {
-    return [];
-  }
+  const main = parseManifestFile(mp);
+  if (main) return main;
+  // 主文件损坏时回退到上一次成功写入的 .bak，列表与还原仍可用
+  const bak = parseManifestFile(mp + ".bak");
+  return bak || [];
+}
+
+// 主 manifest 是否不健康：文件存在但解析失败，或整个文件丢失（只剩 .bak）。
+// .bak 永远滞后一次写入：若允许在主文件不健康时做孤儿清理，
+// 最新一次备份会被过期的 .bak 判成「孤儿」而误删——因此孤儿清理
+// 只允许在主 manifest 完整健康时进行。
+export function isMainManifestBroken(rootDir: string): boolean {
+  const mp = manifestPath(rootDir);
+  if (!existsSync(mp)) return true;
+  return parseManifestFile(mp) === null;
+}
+
+// manifest 是否处于「主/备都读不出来」的彻底损坏态（连显示与还原都失去依据）
+export function isManifestCorrupt(rootDir: string): boolean {
+  const mp = manifestPath(rootDir);
+  if (!existsSync(mp)) return false; // 尚无 manifest 不算损坏
+  if (parseManifestFile(mp)) return false;
+  return !parseManifestFile(mp + ".bak");
 }
 
 function writeManifests(rootDir: string, list: BackupManifest[]): void {
   const dir = backupRoot(rootDir);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  writeFileSync(manifestPath(rootDir), JSON.stringify(list, null, 2), "utf-8");
+  // 原子写：先写 .tmp 再 rename，写一半崩溃/断电不会留下损坏的 manifest；
+  // rename 前把当前文件留作 .bak，供损坏后回退。
+  const mp = manifestPath(rootDir);
+  const tmp = mp + ".tmp";
+  writeFileSync(tmp, JSON.stringify(list, null, 2), "utf-8");
+  try {
+    if (existsSync(mp)) copyFileSync(mp, mp + ".bak");
+  } catch {
+    /* .bak 写不了不影响主流程 */
+  }
+  renameSync(tmp, mp);
 }
 
 // 递归统计目录大小（异步版本）。
@@ -85,6 +122,22 @@ async function dirSize(dir: string): Promise<number> {
     }
   }
   return total;
+}
+
+// 目标目录所在盘的剩余字节；statfs 不可用时返回 null（跳过预检，不阻断备份）
+async function freeDiskBytes(targetDir: string): Promise<number | null> {
+  try {
+    const st = await fsPromises.statfs(targetDir);
+    return st.bavail * st.bsize;
+  } catch {
+    return null;
+  }
+}
+
+function fmtBytes(n: number): string {
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
+  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(0)} MB`;
+  return `${(n / 1024).toFixed(0)} KB`;
 }
 
 // 整目录备份：压缩 ComfyUI 代码 + python_embeded，排除数据目录
@@ -139,6 +192,27 @@ export async function createBackup(
     // ComfyUI 代码是备份的主体，缺失时直接明确报错（比 7z 的原始退出码更易定位）
     if (!existsSync(srcComfy)) {
       throw new Error(`未找到 ComfyUI 目录: ${srcComfy}`);
+    }
+
+    // 磁盘空间预检：整目录备份要把源目录完整复制一份，空间不足时
+    // 7z 会写到一半才失败，白白浪费十几分钟还留下半成品。
+    if (signal?.aborted) throw new BackupAbortError();
+    progress(2, "预检磁盘空间");
+    const freeBytes = await freeDiskBytes(root);
+    if (freeBytes !== null) {
+      const srcBytes =
+        (await dirSize(srcComfy)) + (existsSync(srcPy) ? await dirSize(srcPy) : 0);
+      onLog("info", `预检：备份内容约 ${fmtBytes(srcBytes)}，备份盘剩余 ${fmtBytes(freeBytes)}`);
+      if (freeBytes < srcBytes) {
+        throw new Error(
+          `磁盘空间不足：备份需要约 ${fmtBytes(srcBytes)}，${root} 所在盘仅剩 ${fmtBytes(freeBytes)}`
+        );
+      }
+      if (freeBytes < srcBytes * 1.3) {
+        onLog("warn", "磁盘剩余空间偏紧（不足需求的 1.3 倍），建议先清理旧备份");
+      }
+    } else {
+      onLog("warn", "无法获取备份盘剩余空间，跳过磁盘预检");
     }
 
     // ComfyUI 代码（阶段权重 0~30%）
@@ -430,6 +504,10 @@ export async function listOrphanBackups(
 ): Promise<{ id: string; sizeBytes: number }[]> {
   const root = backupRoot(rootDir);
   if (!existsSync(root)) return [];
+
+  // 主 manifest 不健康（损坏或缺失）时禁止扫描：.bak 滞后一次写入，
+  // 此刻最新的正常备份也会被过期清单判成「孤儿」，清理就是误删。
+  if (isMainManifestBroken(rootDir)) return [];
 
   const known = new Set(readManifests(rootDir).map((m) => m.id));
   const out: { id: string; sizeBytes: number }[] = [];

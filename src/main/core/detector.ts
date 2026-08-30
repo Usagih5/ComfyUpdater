@@ -4,6 +4,7 @@ import { AppSettings, DetectResult, ProtectionCheck } from "../../shared/types.j
 import { pythonExe } from "./pip.js";
 import { isGitRepo, currentRef, getRemoteUrl, gitDirPath, gitDir } from "./git.js";
 import { detectTorch, detectPython } from "./pip.js";
+import { isComfyUIRunning } from "./system.js";
 
 export async function detect(settings: AppSettings): Promise<DetectResult> {
   const result: DetectResult = {
@@ -61,6 +62,17 @@ export async function detect(settings: AppSettings): Promise<DetectResult> {
     result.torchVersion = await detectTorch(settings);
     if (!result.torchVersion) {
       result.issues.push("torch 探测失败，python 环境可能不完整");
+    }
+  }
+
+  // ComfyUI 是否正在运行：运行中时升级/还原会撞上文件锁，
+  // 在自检阶段就标出来（版本页会显示为红牌阻断项），而不是等点了升级才报错。
+  // 仅作提示，不影响 valid —— 运行中不是环境缺陷，是暂时状态。
+  if (result.hasPython) {
+    const run = await isComfyUIRunning(settings.rootDir);
+    result.comfyuiRunning = run.running;
+    if (run.running) {
+      result.issues.push(`⚠ ComfyUI 正在运行 (PID: ${run.pids.join(", ")})，升级/还原前请先关闭 ComfyUI`);
     }
   }
 

@@ -311,7 +311,17 @@ const preChecks = computed<PreCheck[]>(() => {
   const out: PreCheck[] = [];
   const d = store.detect;
 
-  // 1. 数据目录保护（最关键：保护失效会在升级时删掉模型/出图/工作流）
+  // 1. ComfyUI 正在运行（文件锁会让依赖安装/还原失败）。
+  // 用 warn 而非 block：按钮保持可点，点升级时由主进程弹窗提供「自动关闭并继续」。
+  if (d?.comfyuiRunning === true) {
+    out.push({
+      level: "warn",
+      title: "ComfyUI 正在运行",
+      detail: "升级会覆盖 python_embeded 中被 Windows 锁定的文件。点「开始升级」时可选择自动关闭 ComfyUI。",
+    });
+  }
+
+  // 2. 数据目录保护（最关键：保护失效会在升级时删掉模型/出图/工作流）
   if (d?.dataDirsProtected === true) {
     out.push({
       level: "ok",
@@ -414,6 +424,22 @@ async function doUpdate() {
   store.busy = true;
   currentStep.value = 0;
   store.resetProgress();
+  // handlers 在每次操作结束时 clearChannel("update")，主进程侧订阅随之失效。
+  // 必须在每次升级前重新订阅（与 Backups.vue 的按操作订阅一致），
+  // 否则同一页面停留期间连续第二次升级时，日志与进度条会收不到任何数据。
+  unsub.value?.();
+  unsubProgress.value?.();
+  unsubProgress.value = subscribeProgress("update", (percent, label) => {
+    store.setProgress(percent, label);
+  });
+  unsub.value = subscribeLogs("update", (level, raw) => {
+    try {
+      const entry = JSON.parse(raw);
+      store.pushLog({ time: entry.time, level: entry.level, text: entry.text });
+    } catch {
+      /* ignore */
+    }
+  });
   store.pushLog({
     time: "",
     level: "info",

@@ -15,13 +15,13 @@ export async function setProxy(settings: AppSettings, onLog: LogFn): Promise<voi
   await runAsync(
     "git",
     ["config", "http.proxy", proxy],
-    { cwd: gitDir(settings.rootDir), env: buildEnv(settings) },
+    { cwd: gitDir(settings.rootDir), env: buildEnv(settings), stderrLevel: "info" },
     onLog
   );
   await runAsync(
     "git",
     ["config", "https.proxy", proxy],
-    { cwd: gitDir(settings.rootDir), env: buildEnv(settings) },
+    { cwd: gitDir(settings.rootDir), env: buildEnv(settings), stderrLevel: "info" },
     onLog
   );
 }
@@ -31,7 +31,7 @@ export async function fetchTags(settings: AppSettings, onLog: LogFn): Promise<vo
   const code = await runAsync(
     "git",
     ["fetch", "--tags", "--force"],
-    { cwd: gitDir(settings.rootDir), env: buildEnv(settings) },
+    { cwd: gitDir(settings.rootDir), env: buildEnv(settings), stderrLevel: "info" },
     onLog
   );
   if (code !== 0) throw new Error("git fetch --tags 失败");
@@ -95,10 +95,14 @@ export async function listVersions(settings: AppSettings): Promise<Omit<VersionI
     .filter(Boolean)
     .map((tag) => ({ tag, isStable: /^v\d+\.\d+\.\d+$/.test(tag) }));
 
-  // 版本号排序（稳定版在前）
+  // 版本号排序（稳定版在前）。
+  // 非 vX.Y.Z 格式的 tag（如 v0.3.0rc1）会解析出 NaN，此时退化为字符串比较保证顺序稳定。
   list.sort((a, b) => {
     const pa = a.tag.replace(/^v/, "").split(".").map(Number);
     const pb = b.tag.replace(/^v/, "").split(".").map(Number);
+    if (pa.some(Number.isNaN) || pb.some(Number.isNaN)) {
+      return b.tag.localeCompare(a.tag);
+    }
     for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
       const x = pa[i] || 0;
       const y = pb[i] || 0;
@@ -139,9 +143,21 @@ export async function listVersions(settings: AppSettings): Promise<Omit<VersionI
     }
   }
 
+  // master 补上 commit 短哈希，展示与 tag 一致（无 master 分支时留空）
+  let masterCommit = "";
+  try {
+    const m = await execFileAsync("git", ["rev-parse", "--short", "master"], { cwd: repo, env });
+    if (m.code === 0) masterCommit = m.stdout.trim();
+  } catch {
+    /* ignore */
+  }
+
   return list.map((v) => ({
     ...v,
-    commit: v.tag === "master" ? undefined : metaMap.get(v.tag)?.commit,
+    commit:
+      v.tag === "master"
+        ? masterCommit || undefined
+        : metaMap.get(v.tag)?.commit,
     publishedAt: v.tag === "master" ? "" : metaMap.get(v.tag)?.publishedAt || "",
     sizeBytes: 0,
   }));
@@ -180,10 +196,34 @@ export async function switchTo(settings: AppSettings, target: string, onLog: Log
   const repo = gitDir(settings.rootDir);
   const env = buildEnv(settings, repo);
 
-  await runAsync("git", ["stash", "--include-untracked"], { cwd: repo, env }, onLog);
-  const code = await runAsync("git", ["checkout", target], { cwd: repo, env }, onLog);
+  await runAsync("git", ["stash", "--include-untracked"], { cwd: repo, env, stderrLevel: "info" }, onLog);
+  const code = await runAsync("git", ["checkout", target], { cwd: repo, env, stderrLevel: "info" }, onLog);
   if (code !== 0) throw new Error(`切换到 ${target} 失败`);
-  await runAsync("git", ["clean", "-fd"], { cwd: repo, env }, onLog);
+  await runAsync("git", ["clean", "-fd"], { cwd: repo, env, stderrLevel: "info" }, onLog);
+}
+
+// 工作区未提交改动（porcelain 行列表）。
+// 升级切换会把它们 stash 走且不自动恢复，升级前应据此向用户发出明确警告。
+export async function dirtyFiles(settings: AppSettings): Promise<string[]> {
+  const r = await execFileAsync("git", ["status", "--porcelain"], {
+    cwd: gitDir(settings.rootDir),
+    env: buildEnv(settings),
+  });
+  if (r.code !== 0) return [];
+  return r.stdout
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+// stash 栈条数（升级完成后提示用户找回历史改动用）
+export async function stashCount(settings: AppSettings): Promise<number> {
+  const r = await execFileAsync("git", ["stash", "list"], {
+    cwd: gitDir(settings.rootDir),
+    env: buildEnv(settings),
+  });
+  if (r.code !== 0) return 0;
+  return r.stdout.split(/\r?\n/).filter((s) => s.trim()).length;
 }
 
 // 精确切换到指定 ref（tag / 分支 / 完整 commit hash），用于回滚与还原。
@@ -212,11 +252,11 @@ export async function checkoutRef(
   const repo = gitDir(settings.rootDir);
   const env = buildEnv(settings, repo);
 
-  const code = await runAsync("git", ["checkout", "--force", ref], { cwd: repo, env }, onLog);
+  const code = await runAsync("git", ["checkout", "--force", ref], { cwd: repo, env, stderrLevel: "info" }, onLog);
   if (code !== 0) throw new Error(`切换到 ${ref} 失败`);
   if (opts.clean) {
     // 数据目录已被 .gitignore 保护，不会被误删
-    await runAsync("git", ["clean", "-fd"], { cwd: repo, env }, onLog);
+    await runAsync("git", ["clean", "-fd"], { cwd: repo, env, stderrLevel: "info" }, onLog);
   }
 }
 
@@ -267,13 +307,14 @@ export async function initGitRepo(settings: AppSettings, onLog: LogFn): Promise<
   await setProxy(settings, onLog);
 
   onLog("info", "在目标目录初始化 git 仓库...");
-  let code = await runAsync("git", ["init"], { cwd: repo, env }, onLog);
+  const gitOpts = { cwd: repo, env, stderrLevel: "info" as const };
+  let code = await runAsync("git", ["init"], gitOpts, onLog);
   if (code !== 0) throw new Error("git init 失败");
 
   code = await runAsync(
     "git",
     ["remote", "add", "origin", "https://github.com/comfyanonymous/ComfyUI.git"],
-    { cwd: repo, env },
+    gitOpts,
     onLog
   );
   // remote 可能已存在，忽略错误继续
@@ -282,7 +323,7 @@ export async function initGitRepo(settings: AppSettings, onLog: LogFn): Promise<
   }
 
   onLog("info", "拉取官方仓库 tag 列表...");
-  code = await runAsync("git", ["fetch", "origin", "--tags", "--depth", "1"], { cwd: repo, env }, onLog);
+  code = await runAsync("git", ["fetch", "origin", "--tags", "--depth", "1"], gitOpts, onLog);
   if (code !== 0) throw new Error("git fetch tags 失败");
 
   // 保护用户数据：确保 models/output/input/user/custom_nodes 被忽略
@@ -290,10 +331,10 @@ export async function initGitRepo(settings: AppSettings, onLog: LogFn): Promise<
 
   // 把当前 zip 已有文件提交为 baseline，否则 checkout tag 会冲突
   onLog("info", "将当前文件登记为初始快照...");
-  await runAsync("git", ["config", "user.email", "comfyupdater@local"], { cwd: repo, env }, onLog);
-  await runAsync("git", ["config", "user.name", "ComfyUpdater"], { cwd: repo, env }, onLog);
-  await runAsync("git", ["add", "-A"], { cwd: repo, env }, onLog);
-  code = await runAsync("git", ["commit", "-m", "baseline: init from official zip"], { cwd: repo, env }, onLog);
+  await runAsync("git", ["config", "user.email", "comfyupdater@local"], gitOpts, onLog);
+  await runAsync("git", ["config", "user.name", "ComfyUpdater"], gitOpts, onLog);
+  await runAsync("git", ["add", "-A"], gitOpts, onLog);
+  code = await runAsync("git", ["commit", "-m", "baseline: init from official zip"], gitOpts, onLog);
   if (code !== 0) {
     onLog("warn", "初始 commit 失败（可能是空提交），继续...");
   }

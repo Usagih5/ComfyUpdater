@@ -255,6 +255,34 @@ src/
 </details>
 
 <details>
+<summary><b>为什么提示「ComfyUI 正在运行，请先关闭」？</b></summary>
+
+升级和还原会覆盖 `python_embeded` 里的可执行文件与 `site-packages` 中的依赖模块，Windows 会锁定运行中的进程文件——带锁操作必然失败，甚至产出混合状态。程序在升级/还原前会自动检测 `python_embeded` 下是否有进程在运行（手动备份是只读的，不受影响）：版本页自检会黄牌提醒；点「开始升级」时若仍在运行，会弹窗让你选择**「自动关闭并继续」**或取消——自动关闭只结束 ComfyUI 相关进程，工作流已自动保存在 user 目录不受影响。
+
+</details>
+
+<details>
+<summary><b>备份前的「磁盘预检」是什么？</b></summary>
+
+整目录备份会把 ComfyUI 代码与 `python_embeded` 完整复制一份。备份开始前程序会统计源目录体积并检查备份盘剩余空间：空间不足时直接报错终止（而不是让 7z 写到一半失败），剩余空间低于需求 1.3 倍时会给出清理旧备份的提醒。
+
+</details>
+
+<details>
+<summary><b>为什么有时升级会「跳过依赖安装」？</b></summary>
+
+程序会记录每次成功安装依赖时 `requirements.txt` 的哈希。若本次升级目标的依赖清单与上次成功安装时完全一致，pip 检查必然无事可做，直接跳过——便携版全量依赖检查动辄几分钟，这一步能省掉大部分重复升级的耗时。换了版本（清单不同）时会照常安装。
+
+</details>
+
+<details>
+<summary><b>操作进行中关闭窗口会怎样？</b></summary>
+
+升级 / 备份 / 还原进行中时关闭主窗口会弹出确认框：中途杀掉进程会让 git 或 7z 半途而废。选择「等待完成」继续操作，「强制退出」则自行承担中断风险。
+
+</details>
+
+<details>
 <summary><b>git fetch 失败怎么办？</b></summary>
 
 日志会显示 git 的真实报错（例如 `Failed to connect to github.com port 443 via 127.0.0.1`）。

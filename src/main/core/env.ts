@@ -44,14 +44,17 @@ export function buildEnv(settings: AppSettings, cwd?: string): NodeJS.ProcessEnv
   return env;
 }
 
-// 流式执行命令，逐行回调日志
+// 流式执行命令，逐行回调日志。
+// stderrLevel：stderr 输出按什么级别记录。git 把进度/位移提示都写到 stderr，
+// 按默认 error 记录会让成功的操作满屏红字，git 命令应传 "info"。
 export function runStream(
   cmd: string,
   args: string[],
-  options: SpawnOptions,
+  options: SpawnOptions & { stderrLevel?: "info" | "error" },
   onLog: LogFn,
   onExit?: (code: number | null) => void
 ): ChildProcess {
+  const stderrLevel = options.stderrLevel === "info" ? "info" : "error";
   const child = spawn(cmd, args, { ...options, env: options.env || process.env });
 
   const handle = (data: Buffer) => {
@@ -61,7 +64,7 @@ export function runStream(
   child.stdout?.on("data", handle);
   child.stderr?.on("data", (data: Buffer) => {
     const text = data.toString().replace(/\r?\n$/, "");
-    if (text) onLog("error", text);
+    if (text) onLog(stderrLevel, text);
   });
 
   child.on("error", (err) => onLog("error", `进程错误: ${err.message}`));
@@ -77,7 +80,7 @@ export function runStream(
 export function runAsync(
   cmd: string,
   args: string[],
-  options: SpawnOptions,
+  options: SpawnOptions & { stderrLevel?: "info" | "error" },
   onLog?: LogFn
 ): Promise<number> {
   return new Promise((resolve) => {

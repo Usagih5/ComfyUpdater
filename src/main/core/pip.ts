@@ -1,5 +1,6 @@
 import { join } from "path";
-import { existsSync, readdirSync } from "fs";
+import { createHash } from "crypto";
+import { existsSync, readdirSync, writeFileSync, createReadStream } from "fs";
 import { AppSettings } from "../../shared/types.js";
 import { buildEnv, runAsync, LogFn, execFileAsync } from "./env.js";
 
@@ -11,20 +12,34 @@ export function requirementsPath(settings: AppSettings): string {
   return join(settings.rootDir, "ComfyUI", "requirements.txt");
 }
 
-// 导出 pip freeze 快照
+// 导出 pip freeze 快照。
+// 不经 shell 重定向（此前 `python -m pip freeze > 文件` 的参数拼接不加引号，
+// 根目录路径含空格时会写到错误位置），改为捕获 stdout 后自己写文件。
 export async function freezeSnapshot(
   settings: AppSettings,
   outPath: string,
   onLog: LogFn
 ): Promise<void> {
-  const env = buildEnv(settings);
-  const code = await runAsync(
+  const res = await execFileAsync(
     pythonExe(settings),
-    ["-m", "pip", "freeze", ">", outPath],
-    { cwd: settings.rootDir, env, shell: true },
-    onLog
+    ["-m", "pip", "freeze"],
+    { cwd: settings.rootDir, env: buildEnv(settings), timeout: 120_000 }
   );
-  if (code !== 0) throw new Error("pip freeze 失败");
+  if (res.code !== 0) throw new Error("pip freeze 失败");
+  writeFileSync(outPath, res.stdout, "utf-8");
+}
+
+// requirements.txt 的 sha1（文件缺失/读不了返回空串）。
+// 用于「目标版本依赖清单与上次成功安装一致时跳过 pip install」，
+// 便携版全量依赖检查动辄几分钟，这一步是升级耗时的常量大头。
+export function requirementsHash(settings: AppSettings): Promise<string> {
+  return new Promise((resolve) => {
+    const hash = createHash("sha1");
+    const stream = createReadStream(requirementsPath(settings));
+    stream.on("data", (d) => hash.update(d));
+    stream.on("end", () => resolve(hash.digest("hex")));
+    stream.on("error", () => resolve(""));
+  });
 }
 
 // 按 requirements.txt 更新依赖

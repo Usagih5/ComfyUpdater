@@ -11,7 +11,8 @@
     "build:renderer": "vite build",
     "build:main": "node -e \"require('fs').rmSync('dist-main',{recursive:true,force:true})\" && tsc -p tsconfig.preload.json && tsc -p tsconfig.node.json",
     "build": "npm run build:renderer && npm run build:main",
-    "dist": "npm run build && electron-builder"
+    "dist": "npm run build && electron-builder",
+    "test": "npm run build:main && node tests/core.test.mjs"
   },
   "dependencies": {
     "systeminformation": "^5.33.1",

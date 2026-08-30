@@ -1,7 +1,7 @@
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, dialog, screen } from "electron";
 import { join } from "path";
 import { fileURLToPath } from "url";
-import { registerHandlers } from "./ipc/handlers.js";
+import { registerHandlers, isOperationInProgress } from "./ipc/handlers.js";
 import { loadSettings } from "./core/settings.js";
 
 // ESM 下无 __dirname，由 import.meta.url 推导
@@ -23,10 +23,14 @@ if (!gotLock) {
 
 let mainWindow: BrowserWindow | null = null;
 let appSettings = loadSettings();
+// 「强制退出」标记：用户在操作进行中确认过强制关闭后，放行下一次 close
+let forceClose = false;
 
 function createWindow(): void {
-  const width = appSettings.windowWidth || 1600;
-  const height = appSettings.windowHeight || 1200;
+  // 窗口尺寸不超过当前工作区（默认 1600×1200 在 1080p 屏上会超出屏幕）
+  const wa = screen.getPrimaryDisplay().workAreaSize;
+  const width = Math.min(Math.max(appSettings.windowWidth || 1600, 960), wa.width);
+  const height = Math.min(Math.max(appSettings.windowHeight || 1200, 640), wa.height);
   mainWindow = new BrowserWindow({
     width,
     height,
@@ -42,6 +46,31 @@ function createWindow(): void {
     },
   });
   (globalThis as any).__mainWindow = mainWindow;
+
+  // 升级/备份/还原进行中时拦截关闭：中途杀掉主进程会让 git/7z 半途而废，
+  // 轻则半成品备份，重则 git 停在切换中途。先确认再放行。
+  mainWindow.on("close", (e) => {
+    if (forceClose || !isOperationInProgress()) return;
+    e.preventDefault();
+    const win = mainWindow;
+    if (!win) return;
+    dialog
+      .showMessageBox(win, {
+        type: "warning",
+        title: "操作进行中",
+        message: "升级 / 备份 / 还原正在进行",
+        detail: "现在关闭窗口会中断操作，可能导致 git 状态或备份不完整。",
+        buttons: ["等待完成", "强制退出"],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      .then(({ response }) => {
+        if (response === 1) {
+          forceClose = true;
+          win.close();
+        }
+      });
+  });
 
   // 开发模式走 vite dev server，否则加载打包产物
   const devUrl = process.env.VITE_DEV_SERVER_URL;

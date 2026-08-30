@@ -1,4 +1,6 @@
-import { ipcMain, IpcMainInvokeEvent, BrowserWindow } from "electron";
+import { existsSync, readFileSync, writeFileSync } from "fs";
+import { join } from "path";
+import { dialog, ipcMain, IpcMainInvokeEvent, BrowserWindow } from "electron";
 import { AppSettings, BackupManifest, VersionInfo, DetectResult, StatusSnapshot, LogEntry, SystemInfo, ProtectionCheck } from "../../shared/types.js";
 import * as git from "../core/git.js";
 import * as pip from "../core/pip.js";
@@ -15,6 +17,78 @@ let manualBackupController: AbortController | null = null;
 // （此前 update 调用 createBackup 时不传 signal，中止只能靠 kill 子进程，
 //   走的是"备份失败"分支而非"已中止"分支，语义与清理路径都不对）
 let updateController: AbortController | null = null;
+
+// 操作进行中计数：升级/备份/还原/初始化仓库期间 >0。
+// 供主窗口关闭拦截使用（index.ts）——中途杀掉主进程会让 git/7z 半途而废。
+let busyOps = 0;
+function beginOp(): void {
+  busyOps++;
+}
+function endOp(): void {
+  busyOps = Math.max(0, busyOps - 1);
+}
+export function isOperationInProgress(): boolean {
+  return busyOps > 0;
+}
+
+// requirements 哈希状态文件（存于备份根目录，随备份目录一起可整体删除）
+function readReqState(statePath: string): string | null {
+  try {
+    if (!existsSync(statePath)) return null;
+    const obj = JSON.parse(readFileSync(statePath, "utf-8")) as { requirementsHash?: string };
+    return obj.requirementsHash || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeReqState(statePath: string, hash: string): void {
+  try {
+    writeFileSync(
+      statePath,
+      JSON.stringify({ requirementsHash: hash, installedAt: new Date().toISOString() }, null, 2),
+      "utf-8"
+    );
+  } catch {
+    /* 状态写不进去只影响下次跳过，不阻断升级 */
+  }
+}
+
+// ComfyUI 运行中时的升级/还原前置交互：弹窗让用户选择「自动关闭并继续」或取消。
+// 返回 true = 已关闭可以继续；false = 用户取消或关闭失败（已写日志）。
+async function ensureComfyUIClosed(s: AppSettings, log: LogFn, action: "升级" | "还原"): Promise<boolean> {
+  const runState = await system.isComfyUIRunning(s.rootDir);
+  if (!runState.running) return true;
+
+  log("warn", `检测到 ComfyUI 正在运行 (PID: ${runState.pids.join(", ")})`);
+  const win = (globalThis as any).__mainWindow as BrowserWindow | undefined;
+  let autoClose = false;
+  if (win && !win.isDestroyed()) {
+    const r = await dialog.showMessageBox(win, {
+      type: "warning",
+      title: "ComfyUI 正在运行",
+      message: `检测到 ComfyUI 正在运行，${action}前需要先关闭它`,
+      detail: `「自动关闭」将结束 ComfyUI 进程 (PID: ${runState.pids.join(", ")})。\n工作流会自动保存在 user 目录，不会丢失。`,
+      buttons: ["取消", "自动关闭并继续"],
+      defaultId: 1,
+      cancelId: 0,
+    });
+    autoClose = r.response === 1;
+  }
+  if (!autoClose) {
+    log("error", `已取消${action}：请先关闭 ComfyUI 后重试`);
+    return false;
+  }
+
+  log("info", "正在自动关闭 ComfyUI ...");
+  const closed = await system.closeComfyUIProcesses(s.rootDir);
+  if (!closed.ok) {
+    log("error", `自动关闭失败: ${closed.error || "未知原因"}`);
+    return false;
+  }
+  log("info", `已关闭 ComfyUI（${closed.killed} 个进程），继续${action}`);
+  return true;
+}
 
 // 从本地持久化文件加载设置
 let currentSettings: AppSettings = settings.loadSettings();
@@ -119,6 +193,7 @@ export function registerHandlers(): void {
   // 将官方 zip 安装初始化为 git 仓库，恢复版本切换能力
   ipcMain.handle("initGitRepo", async (): Promise<{ success: boolean; message: string }> => {
     const log = makeLogger("init-git");
+    beginOp();
     try {
       await git.initGitRepo(currentSettings, log);
       invalidateDetectCache();
@@ -128,6 +203,7 @@ export function registerHandlers(): void {
       log("error", `初始化失败: ${err?.message || err}`);
       return { success: false, message: err?.message || "初始化失败" };
     } finally {
+      endOp();
       clearChannel("init-git");
     }
   });
@@ -160,8 +236,16 @@ export function registerHandlers(): void {
   });
 
   // 版本列表（先返回 tag + commit/date；GitHub release 大小异步补齐）
+  // fetch 失败不阻断列表：降级用本地 tag，并在日志里说明原因
   ipcMain.handle("getVersions", async (_e: IpcMainInvokeEvent, doFetch: boolean): Promise<VersionInfo[]> => {
-    if (doFetch) await git.fetchTags(currentSettings, () => {});
+    const log = makeLogger("update");
+    if (doFetch) {
+      try {
+        await git.fetchTags(currentSettings, log);
+      } catch (err: any) {
+        log("warn", `git fetch 失败，已改用本地版本列表: ${err?.message || err}`);
+      }
+    }
     const list = await git.listVersions(currentSettings);
     const ref = await git.currentRef(currentSettings);
     const result = list.map((v) => ({ ...v, isCurrent: v.tag === ref.tag }));
@@ -206,6 +290,7 @@ export function registerHandlers(): void {
     ): Promise<{ success: boolean; message: string }> => {
       const log = makeLogger("update");
       const s = currentSettings;
+      beginOp();
       updateController?.abort();
       updateController = new AbortController();
       const signal = updateController.signal;
@@ -219,12 +304,25 @@ export function registerHandlers(): void {
       try {
         log("info", `=== 开始升级到 ${opts.target} ===`);
 
+        // 前置检查：ComfyUI 运行中会撞上文件锁。弹窗让用户选择自动关闭或取消。
+        if (!(await ensureComfyUIClosed(s, log, "升级"))) {
+          return { success: false, message: "ComfyUI 正在运行，已取消升级" };
+        }
+
         // 步骤0：记录原状态（兜底用）
         // 注意：回滚只能用 before.commit，不能用 before.tag ——
         // currentRef() 在 HEAD 不正落在 tag 上时返回 "v0.22.0 (+83)" 这类
         // 展示用格式，并非合法 git rev，拿它 checkout 必然失败。
         before = await git.currentRef(s);
         log("info", `当前版本: ${before.tag} (${before.commit.slice(0, 8)})`);
+
+        // 脏工作区警告：切换版本会把这些改动 stash 走且不自动恢复，
+        // 必须在动手前让用户知道（日志区醒目 warn，而非事后才发现）
+        const dirty = await git.dirtyFiles(s);
+        if (dirty.length > 0) {
+          log("warn", `工作区有 ${dirty.length} 项未提交改动，切换版本时将被 git stash 暂存（不会自动恢复，需要时可手动 git stash pop）`);
+          for (const d of dirty.slice(0, 5)) log("warn", `  · ${d}`);
+        }
 
         log("progress", "4|步骤0/4 记录当前版本");
 
@@ -279,14 +377,29 @@ export function registerHandlers(): void {
         // 步骤4：依赖更新
         log("progress", "90|步骤4/4 更新依赖");
         if (opts.withDeps) {
-          log("info", "步骤4/4: 更新 Python 依赖...");
-          await pip.installRequirements(s, log);
+          // requirements 与上次成功安装一致时跳过：便携版全量依赖检查
+          // 动辄几分钟，这是升级耗时的大头；换版本后文件内容必然变化，会正常重装。
+          const reqHash = await pip.requirementsHash(s);
+          const statePath = join(backup.backupRoot(s.rootDir), "_requirements_state.json");
+          const lastHash = readReqState(statePath);
+          if (reqHash && lastHash && lastHash === reqHash) {
+            log("info", "步骤4/4: requirements.txt 与上次成功安装时一致，跳过依赖安装");
+          } else {
+            log("info", "步骤4/4: 更新 Python 依赖...");
+            await pip.installRequirements(s, log);
+            if (reqHash) writeReqState(statePath, reqHash);
+          }
         } else {
           log("info", "步骤4/4: 跳过依赖更新（仅代码）");
         }
 
         log("progress", "100|升级完成");
         log("info", `=== 升级完成: ${opts.target} ===`);
+        // 成功升级后若 stash 栈非空（含本次切换暂存的脏改动），提醒用户可找回
+        const stashed = await git.stashCount(s);
+        if (stashed > 0) {
+          log("info", `提示：stash 栈中有 ${stashed} 条改动（含切换时暂存的未提交内容），如需找回请 git stash pop`);
+        }
         invalidateDetectCache(); // 版本/依赖可能变化
         return { success: true, message: `已升级到 ${opts.target}` };
       } catch (err: any) {
@@ -328,6 +441,7 @@ export function registerHandlers(): void {
         return { success: false, message: err?.message || "升级失败" };
       } finally {
         updateController = null;
+        endOp();
         clearChannel("update");
       }
     }
@@ -338,7 +452,12 @@ export function registerHandlers(): void {
     "restoreBackup",
     async (_e: IpcMainInvokeEvent, backupId: string): Promise<{ success: boolean; message: string }> => {
       const log = makeLogger("restore");
+      beginOp();
       try {
+        // 还原会覆盖 python_embeded：运行中同样需要先关闭（支持自动关闭）
+        if (!(await ensureComfyUIClosed(currentSettings, log, "还原"))) {
+          return { success: false, message: "ComfyUI 正在运行，已取消还原" };
+        }
         log("info", `还原备份 ${backupId} ...`);
         await backup.restoreBackup(currentSettings, backupId, log);
         log("info", "还原完成");
@@ -348,6 +467,7 @@ export function registerHandlers(): void {
         log("error", `还原失败: ${err?.message || err}`);
         return { success: false, message: err?.message || "还原失败" };
       } finally {
+        endOp();
         clearChannel("restore");
       }
     }
@@ -373,6 +493,7 @@ export function registerHandlers(): void {
   ipcMain.handle("createManualBackup", async (): Promise<BackupManifest> => {
     const log = makeLogger("manual-backup");
     const s = currentSettings;
+    beginOp();
     manualBackupController?.abort();
     manualBackupController = new AbortController();
     let tag = "manual";
@@ -391,6 +512,7 @@ export function registerHandlers(): void {
     } finally {
       // 无论成功/失败/中止都要收尾：复位控制器并通知前端进度结束
       manualBackupController = null;
+      endOp();
       log("progress", "100|");
       clearChannel("manual-backup");
     }

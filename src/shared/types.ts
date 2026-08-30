@@ -52,6 +52,7 @@ export interface DetectResult {
   issues: string[];
   dataDirsProtected?: boolean; // 数据目录是否被 .gitignore 保护（undefined=未检查/未知）
   protectionCheck?: ProtectionCheck; // 最近一次保护检查的详细结果
+  comfyuiRunning?: boolean; // ComfyUI 是否正在运行（升级/还原会被文件锁阻断，自检提前标红）
 }
 
 // 数据目录保护检查结果

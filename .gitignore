@@ -19,3 +19,4 @@ impeccable.html
 exclude.txt
 src/shared/*.js.map
 *.map
+tests/.tmp/

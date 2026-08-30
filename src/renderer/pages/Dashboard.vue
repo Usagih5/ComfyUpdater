@@ -256,12 +256,15 @@ onActivated(replayDashStagger);
                       TEMP
                     </span>
                     <span class="metric-value">
-                      CPU {{ fmtTemp(store.systemInfo?.cpuTempC) }}
+                      <span
+                        :title="store.systemInfo?.cpuTempC == null ? '未获取到 CPU 温度：多数主板不向普通权限暴露 ACPI 接口；安装并运行 LibreHardwareMonitor 后可显示真实温度' : 'CPU 温度'"
+                      >CPU {{ fmtTemp(store.systemInfo?.cpuTempC) }}</span>
                       <template v-if="visibleGpus.length">
                         <span
                           v-for="(g, i) in visibleGpus"
                           :key="i"
                           class="inline-flex items-center gap-1"
+                          :title="g.tempC == null ? '该显卡未提供标准温度接口；安装并运行 LibreHardwareMonitor 后可显示' : '显卡温度'"
                         >
                           <span class="mx-1">·</span>
                           <span>GPU{{ visibleGpus.length > 1 ? i + 1 : '' }}</span>
