@@ -41,7 +41,9 @@ export async function detect(settings: AppSettings): Promise<DetectResult> {
     // 读取 origin remote，判断是否为官方仓库
     try {
       const url = await getRemoteUrl(settings);
-      const isOfficial = /comfyanonymous\/ComfyUI(\.git)?$/i.test(url);
+      // 官方仓库已从 comfyanonymous/ComfyUI 迁移到 Comfy-Org/ComfyUI（旧地址 301 重定向），
+      // 两个组织名都算官方；兼容 .git 后缀与 SSH 形式
+      const isOfficial = /(?:comfyanonymous|Comfy-Org)\/ComfyUI(\.git)?$/i.test(url);
       result.issues.push(
         `origin: ${url || "(无)"} ${isOfficial ? "✓ 官方仓库" : url ? "✗ 非官方仓库" : ""}`
       );
