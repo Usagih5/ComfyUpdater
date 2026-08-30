@@ -37,6 +37,8 @@ ComfyUpdater 把这些流程包装成一个桌面应用：
 | 🌐 | **代理配置** | UI 设置 git 代理（默认 `127.0.0.1:7897`），仅作用于当前仓库，不污染全局 |
 | 🏷️ | **版本列表** | fetch tags 展示全部版本，标记当前 HEAD / 稳定 / 开发版，支持搜索 |
 | ⬆️ | **一键升级** | 可选「仅代码」或「代码 + 依赖」，升级前自动备份 + pip 快照 |
+| 🩺 | **升级前置体检** | ComfyUI 运行检测（可选自动关闭并继续）、磁盘空间预检、数据目录保护预演 |
+| ⚡ | **智能依赖更新** | `requirements.txt` 未变化时自动跳过 pip 安装，重复升级省去漫长等待 |
 | ↩️ | **还原回滚** | 轻量（git-only）或整目录还原，失败自动兜底回滚到**升级前的精确 commit** |
 | 💾 | **备份管理** | 历史列表（时间 / 版本 / 大小 / **耗时**），可还原（含二次确认）、可删除 |
 | 🧹 | **残留清理** | 扫描并清理备份中断留下的半成品目录，避免白白占空间 |
@@ -59,7 +61,11 @@ ComfyUpdater 把这些流程包装成一个桌面应用：
 ```bash
 npm install          # 安装依赖
 npm run dev          # Vite + Electron 热重载开发
+npm test             # 核心回归测试（61 项断言：备份/还原/回滚/保护检测…）
 ```
+
+> `npm test` 会在 `tests/.tmp` 自动搭建一套假便携环境（本地 git 仓库 + 桩 python.exe），
+> 跑完自动删除，不占空间、不需要真实 ComfyUI。
 
 ### 构建打包
 
@@ -218,6 +224,10 @@ src/
 │   ├── directives/            v-reveal 入场动画指令
 │   └── composables/useApi.ts  封装 window.api IPC 调用
 └── shared/types.ts            共享类型定义
+tests/                         回归测试（npm test：假环境自动搭建 / 跑完自动清理）
+├── fake-env.mjs               假便携环境搭建（本地 git 仓库 + 数据哨兵）
+├── fakepython.cs + 编译产物   桩 python.exe（--version / pip freeze / pip install）
+└── core.test.mjs              61 项核心断言（备份/还原/回滚/保护检测/运行检测…）
 ```
 
 ---
@@ -286,6 +296,8 @@ src/
 <summary><b>git fetch 失败怎么办？</b></summary>
 
 日志会显示 git 的真实报错（例如 `Failed to connect to github.com port 443 via 127.0.0.1`）。
+
+fetch 失败时版本列表会**自动改用本地已有的 tag**，浏览和切换不受影响（只是看不到最新版本）。
 
 常见原因：**代理软件已关闭，但 git 配置里还残留着代理地址**。检查并清除：
 
