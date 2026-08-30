@@ -46,7 +46,7 @@ const steps = [
 </script>
 
 <template>
-  <div class="py-6 space-y-5 w-full max-w-6xl mx-auto">
+  <div class="py-6 space-y-5 w-full max-w-6xl mx-auto min-h-full">
     <div class="dash-stagger" style="animation-delay: 0ms">
       <h1 class="text-[26px] font-bold text-paper tracking-tight">
         使用<span class="display">说明</span>

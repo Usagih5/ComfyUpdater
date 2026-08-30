@@ -518,7 +518,7 @@ onUnmounted(() => {
     <div v-if="(store.detect?.issues?.length) || !store.busy" class="bezel-shell flex-shrink-0" v-reveal="{ y: 16 }">
       <div class="bezel-core p-5 space-y-3">
         <!-- 单行流：图标 + 结论 + 第一条检查 + 立即检查按钮（全部同一行） -->
-        <div v-if="!store.busy" class="flex items-center gap-2 flex-wrap">
+        <div v-if="!store.busy" class="flex items-baseline gap-2 flex-wrap">
           <ShieldCheck
             v-if="!hasBlocker && !hasWarning"
             :stroke-width="2"
@@ -546,6 +546,26 @@ onUnmounted(() => {
                   : "环境检查通过"
             }}
           </span>
+          <span v-if="preChecks[0]" class="shrink-0 text-[12px] leading-relaxed text-paper-dim">·</span>
+          <span
+            v-if="preChecks[0]"
+            class="text-[12px] leading-relaxed text-paper-faint truncate"
+            :class="{
+              'text-paper-dim': preChecks[0].level === 'ok',
+              'text-bad': preChecks[0].level === 'block',
+              'text-warn': preChecks[0].level === 'warn',
+            }"
+          >
+            <span
+              class="font-medium"
+              :class="{
+                'text-paper-dim': preChecks[0].level === 'ok',
+                'text-bad': preChecks[0].level === 'block',
+                'text-warn': preChecks[0].level === 'warn',
+              }"
+            >{{ preChecks[0].title }}</span>
+            <span class="ml-1">{{ preChecks[0].detail }}</span>
+          </span>
           <!-- 仅当存在可检查项时显示按钮，贴到本行末尾 -->
           <button
             v-if="preChecks.some((c) => c.checkable)"
@@ -558,30 +578,6 @@ onUnmounted(() => {
             <span v-else class="w-3 h-3 inline-block border-2 border-paper-faint/30 border-t-accent rounded-full animate-spin"></span>
             {{ checking ? "检查中" : "立即检查" }}
           </button>
-        </div>
-
-        <!-- 第一条检查项：紧跟标题，与按钮同行（不让检查项"独立成行"） -->
-        <div
-          v-if="preChecks[0]"
-          class="flex items-baseline gap-2 text-[12px] leading-relaxed"
-        >
-          <span
-            class="shrink-0 mt-[6px] w-1.5 h-1.5 rounded-full"
-            :class="{
-              'bg-ok': preChecks[0].level === 'ok',
-              'bg-bad': preChecks[0].level === 'block',
-              'bg-warn': preChecks[0].level === 'warn',
-            }"
-          ></span>
-          <span
-            class="font-medium shrink-0"
-            :class="{
-              'text-paper-dim': preChecks[0].level === 'ok',
-              'text-bad': preChecks[0].level === 'block',
-              'text-warn': preChecks[0].level === 'warn',
-            }"
-          >{{ preChecks[0].title }}</span>
-          <span class="text-paper-faint truncate flex-1">{{ preChecks[0].detail }}</span>
         </div>
 
         <!-- 其余检查项（如果有） -->
@@ -763,7 +759,7 @@ onUnmounted(() => {
 
           <div
             ref="versionListRef"
-            class="relative max-h-[340px] overflow-y-auto pr-1 no-scrollbar"
+            class="relative max-h-[252px] overflow-y-auto pr-1 no-scrollbar"
           >
             <!-- 浮动选中指示器（高亮条平移到当前选中项） -->
             <div
