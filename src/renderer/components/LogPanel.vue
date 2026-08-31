@@ -7,9 +7,8 @@ const scroller = ref<HTMLElement | null>(null);
 const bodyRef = ref<HTMLElement | null>(null);
 const cornerSize = computed(() => {
   const h = bodyRef.value?.clientHeight ?? 0;
-  // 切角占容器高度的 10.5%，与原 polygon "10,99.5 0.5,89.5" 比例一致；
-  // 同时钳制在 24~42px，避免过高/过矮容器下切角失调。
-  return Math.max(24, Math.min(42, Math.round(h * 0.105)));
+  // 装饰填充不需要覆盖大斜角，只需在左下角留一小块淡色区域即可。
+  return Math.max(28, Math.min(48, Math.round(h * 0.12)));
 });
 
 watch(
@@ -20,10 +19,24 @@ watch(
   }
 );
 
-function color(level: string): string {
+// 预检通过行：含"预检"且未出现"空间不足/偏紧"，判定为正常
+function isPrecheckOk(text: string): boolean {
+  return /^预检/.test(text) && !/不足|偏紧|失败/.test(text);
+}
+function color(level: string, text = ""): string {
   if (level === "error") return "text-bad";
   if (level === "warn") return "text-warn";
+  if (isPrecheckOk(text)) return "log-text-success";
   return "text-paper-dim";
+}
+function isSuccess(text: string, level: string): boolean {
+  return level === "info" && /完成|成功|OK|Ok|ok/i.test(text);
+}
+function tagFor(level: string, text: string): { label: string; cls: string } | null {
+  if (level === "error") return { label: "Error", cls: "log-tag-error" };
+  if (level === "warn") return { label: "Warning", cls: "log-tag-warn" };
+  if (isSuccess(text, level)) return { label: "Success", cls: "log-tag-success" };
+  return null;
 }
 </script>
 
@@ -45,7 +58,7 @@ function color(level: string): string {
           aria-hidden="true"
         >
           <polygon
-            points="0.5,0.5 99.5,0.5 99.5,99.5 10,99.5 0.5,89.5"
+            points="0.5,0.5 99.5,0.5 99.5,99.5 8,99.5 0.5,78.5"
             fill="none"
             stroke="rgba(175,221,255,0.7)"
             stroke-width="1.5"
@@ -96,7 +109,7 @@ function color(level: string): string {
           </div>
         </Transition>
 
-        <!-- 日志内容：底部预留切角高度，避免文字叠到切角区域 -->
+        <!-- 日志内容：用 clip-path 裁掉左下角切角区域，避免文字/滚动条溢出 -->
         <div ref="scroller" class="lumen-log-scroll">
           <p v-if="store.logs.length === 0" class="text-paper-faint/50 italic">
             等待操作...
@@ -107,7 +120,12 @@ function color(level: string): string {
             class="lumen-log-row animate-fade-in"
           >
             <span class="lumen-log-time">{{ l.time }}</span>
-            <span :class="[color(l.level), 'lumen-log-text']">{{ l.text }}</span>
+            <span class="lumen-log-content">
+              <span v-if="tagFor(l.level, l.text)" :class="['log-tag', tagFor(l.level, l.text)!.cls]">
+                {{ tagFor(l.level, l.text)!.label }}
+              </span>
+              <span :class="[color(l.level, l.text), 'lumen-log-text']">{{ l.text }}</span>
+            </span>
           </div>
         </div>
       </div>
@@ -139,7 +157,7 @@ function color(level: string): string {
   color: #000;
   padding: 4px 8px;
   margin-bottom: -1px;
-  margin-left: 8px;
+  margin-left: 5px;
   position: relative;
   z-index: 3;
   font-family: "Manrope", Arial, sans-serif;
@@ -162,7 +180,7 @@ function color(level: string): string {
   flex-direction: column;
   background: rgba(0, 0, 0, 0.45);
   overflow: hidden;
-  padding: 18px 18px 18px 18px;
+  padding: 10px 18px 18px 18px;
 }
 .lumen-log-body > svg {
   position: absolute;
@@ -191,7 +209,7 @@ function color(level: string): string {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 10px;
+  margin-bottom: 0px;
 }
 .lumen-log-title {
   margin-left: 2px;
@@ -303,17 +321,31 @@ function color(level: string): string {
   transform: translateY(-4px);
 }
 
-/* 日志滚动区：底部留出切角高度，避免文字叠到切角区域 */
+/* 日志滚动区：内容完整保留，不做硬裁切。
+   仅在左下角切角三角形区域用 mask 让文字柔和淡出。
+   渐变方向与切角斜边平行，因此只影响三角形内部，左侧时间列不受影响。 */
 .lumen-log-scroll {
   position: relative;
   z-index: 1;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding-bottom: 24px;
+  padding-bottom: 8px;
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-size: 12px;
   line-height: 1.65;
+  -webkit-mask-image: linear-gradient(
+    32deg,
+    transparent 0px,
+    rgba(0, 0, 0, 0.25) 16px,
+    black 40px
+  );
+  mask-image: linear-gradient(
+    32deg,
+    transparent 0px,
+    rgba(0, 0, 0, 0.25) 16px,
+    black 40px
+  );
 }
 .lumen-log-scroll::-webkit-scrollbar {
   width: 3px;
@@ -346,6 +378,42 @@ function color(level: string): string {
   word-break: break-word;
   overflow-wrap: anywhere;
 }
+
+/* 预检通过行用绿色文字 */
+.log-text-success {
+  color: #10bc6c;
+}
+::root.light .log-text-success {
+  color: #0e9d5b;
+}
+
+/* 日志级别标签 */
+.lumen-log-content {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.log-tag {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-family: "Manrope", Arial, sans-serif;
+  font-size: 9px;
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fff;
+}
+.log-tag-success { background: #10bc6c; }
+.log-tag-error { background: rgb(239 68 68); }
+.log-tag-warn { background: rgb(249 115 22); }
+::root.light .log-tag-success { background: #0e9d5b; }
+::root.light .log-tag-error { background: rgb(220 38 38); }
+::root.light .log-tag-warn { background: rgb(234 88 12); }
 :root.light .lumen-log-time {
   color: rgba(28, 25, 23, 0.4);
 }
