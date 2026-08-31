@@ -272,7 +272,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div class="h-[220px] dash-stagger" style="animation-delay: 100ms">
+    <div class="h-[300px] dash-stagger" style="animation-delay: 100ms">
       <LogPanel />
     </div>
   </div>

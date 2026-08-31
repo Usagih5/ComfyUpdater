@@ -837,7 +837,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div class="h-[240px] dash-stagger" style="animation-delay: 250ms">
+    <div class="h-[300px] dash-stagger" style="animation-delay: 250ms">
       <LogPanel />
     </div>
   </div>

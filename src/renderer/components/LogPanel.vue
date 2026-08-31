@@ -29,18 +29,19 @@ function color(level: string): string {
     </div>
 
     <div class="lumen-log-body relative h-full w-full">
-      <!-- lumen 多边形描边边框：上边完整，下边左下角切角（仅围绕日志卡片，非全屏） -->
+      <!-- lumen 多边形描边边框：上边完整，下边左下角切角。
+           使用百分比坐标，使切角大小随容器高度等比缩放，避免矮容器下切角过大或尖角溢出。 -->
       <svg
         class="pointer-events-none absolute inset-0 h-full w-full"
-        viewBox="0 0 280 168"
+        viewBox="0 0 100 100"
         preserveAspectRatio="none"
         aria-hidden="true"
       >
         <polygon
-          points="0.5,0.5 279.5,0.5 279.5,167.5 30,167.5 0.5,137.5"
+          points="0.5,0.5 99.5,0.5 99.5,99.5 7,99.5 0.5,92.5"
           fill="none"
           stroke="rgba(175,221,255,0.7)"
-          stroke-width="2"
+          stroke-width="1.5"
           vector-effect="non-scaling-stroke"
         />
       </svg>
@@ -97,6 +98,7 @@ function color(level: string): string {
   display: flex;
   flex-direction: column;
   padding-top: 20px;
+  min-height: 180px;
 }
 
 /* 外部标签 */
@@ -277,7 +279,7 @@ function color(level: string): string {
   line-height: 1.65;
 }
 .lumen-log-scroll::-webkit-scrollbar {
-  width: 5px;
+  width: 3px;
 }
 .lumen-log-scroll::-webkit-scrollbar-track {
   background: transparent;
