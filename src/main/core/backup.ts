@@ -124,6 +124,33 @@ async function dirSize(dir: string): Promise<number> {
   return total;
 }
 
+// 统计目录大小，但排除指定子目录（用于预检时展示"实际会进入备份"的体积）。
+async function dirSizeExcluding(dir: string, excludeNames: string[]): Promise<number> {
+  let total = 0;
+  if (!existsSync(dir)) return 0;
+  let entries: import("fs").Dirent[];
+  try {
+    entries = await fsPromises.readdir(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const entry of entries) {
+    if (entry.isDirectory() && excludeNames.includes(entry.name)) continue;
+    const p = join(dir, entry.name);
+    try {
+      if (entry.isDirectory()) {
+        total += await dirSizeExcluding(p, excludeNames);
+      } else {
+        const st = await fsPromises.stat(p);
+        total += st.size;
+      }
+    } catch {
+      /* 跳过无权限/已删除的条目 */
+    }
+  }
+  return total;
+}
+
 // 目标目录所在盘的剩余字节；statfs 不可用时返回 null（跳过预检，不阻断备份）
 async function freeDiskBytes(targetDir: string): Promise<number | null> {
   try {
@@ -196,19 +223,27 @@ export async function createBackup(
 
     // 磁盘空间预检：整目录备份要把源目录完整复制一份，空间不足时
     // 7z 会写到一半才失败，白白浪费十几分钟还留下半成品。
+    // 注意：预检要区分"源目录总大小（含用户数据）"和"实际会进入备份的大小"，
+    // 否则模型/出图等数据目录会让用户误以为需要几十 GB 空间。
     if (signal?.aborted) throw new BackupAbortError();
     progress(2, "预检磁盘空间");
     const freeBytes = await freeDiskBytes(root);
     if (freeBytes !== null) {
-      const srcBytes =
+      const totalBytes =
         (await dirSize(srcComfy)) + (existsSync(srcPy) ? await dirSize(srcPy) : 0);
-      onLog("info", `预检：备份内容约 ${fmtBytes(srcBytes)}，备份盘剩余 ${fmtBytes(freeBytes)}`);
-      if (freeBytes < srcBytes) {
+      const backupBytes =
+        (await dirSizeExcluding(srcComfy, EXCLUDE_DIRS)) +
+        (existsSync(srcPy) ? await dirSize(srcPy) : 0);
+      onLog(
+        "info",
+        `预检：文件总大小 ${fmtBytes(totalBytes)}（含模型/出图等数据），实际备份约 ${fmtBytes(backupBytes)}，备份盘剩余 ${fmtBytes(freeBytes)}`
+      );
+      if (freeBytes < backupBytes) {
         throw new Error(
-          `磁盘空间不足：备份需要约 ${fmtBytes(srcBytes)}，${root} 所在盘仅剩 ${fmtBytes(freeBytes)}`
+          `磁盘空间不足：备份需要约 ${fmtBytes(backupBytes)}，${root} 所在盘仅剩 ${fmtBytes(freeBytes)}`
         );
       }
-      if (freeBytes < srcBytes * 1.3) {
+      if (freeBytes < backupBytes * 1.3) {
         onLog("warn", "磁盘剩余空间偏紧（不足需求的 1.3 倍），建议先清理旧备份");
       }
     } else {
