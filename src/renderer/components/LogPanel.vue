@@ -1,9 +1,16 @@
 <script setup lang="ts">
-import { ref, watch, nextTick } from "vue";
+import { ref, watch, nextTick, computed } from "vue";
 import { store } from "../store";
 import { Trash2, Terminal } from "lucide-vue-next";
 
 const scroller = ref<HTMLElement | null>(null);
+const bodyRef = ref<HTMLElement | null>(null);
+const cornerSize = computed(() => {
+  const h = bodyRef.value?.clientHeight ?? 0;
+  // 切角占容器高度的 10.5%，与原 polygon "10,99.5 0.5,89.5" 比例一致；
+  // 同时钳制在 24~42px，避免过高/过矮容器下切角失调。
+  return Math.max(24, Math.min(42, Math.round(h * 0.105)));
+});
 
 watch(
   () => store.logs.length,
@@ -22,71 +29,86 @@ function color(level: string): string {
 
 <template>
   <div class="lumen-log h-full w-full anim-fade-in">
-    <!-- 外部标签（参考 lumen 卡片左上角 badge） -->
-    <div class="lumen-log-eyebrow">
-      <Terminal :stroke-width="1.5" class="w-3 h-3" />
-      <span>OPERATION_LOG</span>
-    </div>
-
-    <div class="lumen-log-body relative h-full w-full">
-      <!-- lumen 多边形描边边框：上边完整，下边左下角切角。
-           使用百分比坐标，使切角大小随容器高度等比缩放，避免矮容器下切角过大或尖角溢出。 -->
-      <svg
-        class="pointer-events-none absolute inset-0 h-full w-full"
-        viewBox="0 0 100 100"
-        preserveAspectRatio="none"
-        aria-hidden="true"
-      >
-        <polygon
-          points="0.5,0.5 99.5,0.5 99.5,99.5 7,99.5 0.5,92.5"
-          fill="none"
-          stroke="rgba(175,221,255,0.7)"
-          stroke-width="1.5"
-          vector-effect="non-scaling-stroke"
-        />
-      </svg>
-
-      <!-- 头部：标题与清空按钮两端对齐 -->
-      <div class="lumen-log-header">
-        <span class="lumen-log-title">运行日志</span>
-        <button
-          @click="store.clearLogs()"
-          class="lumen-log-clear"
-          title="清空日志"
-        >
-          <Trash2 :stroke-width="1.5" class="w-3.5 h-3.5" />
-          <span>清空</span>
-        </button>
+    <div class="lumen-log-frame relative h-full w-full">
+      <!-- 外部标签（参考 lumen 卡片左上角 badge），骑在边框上方 -->
+      <div class="lumen-log-eyebrow">
+        <Terminal :stroke-width="1.5" class="w-3 h-3" />
+        <span>OPERATION_LOG</span>
       </div>
 
-      <!-- 操作进度条（备份 / 还原 / 升级）：仅在有进行中的任务时显示 -->
-      <Transition name="op-progress">
-        <div v-if="store.progress.active" class="op-progress">
-          <div class="op-progress-meta">
-            <span class="op-progress-label">{{ store.progress.label || "处理中" }}</span>
-            <span class="op-progress-pct">{{ Math.round(store.progress.percent) }}%</span>
-          </div>
-          <div class="op-progress-track">
-            <div
-              class="op-progress-fill"
-              :style="{ width: store.progress.percent + '%' }"
-            ></div>
-          </div>
-        </div>
-      </Transition>
-
-      <!-- 日志内容 -->
-      <div ref="scroller" class="lumen-log-scroll">
-        <p v-if="store.logs.length === 0" class="text-paper-faint/50 italic">
-          等待操作...
-        </p>
-        <div
-          v-for="(l, i) in store.logs"
-          :key="i"
-          class="lumen-log-row animate-fade-in"
+      <div ref="bodyRef" class="lumen-log-body relative h-full w-full">
+        <!-- lumen 多边形描边边框：上边完整，下边左下角切角 -->
+        <svg
+          class="pointer-events-none absolute inset-0 h-full w-full"
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          aria-hidden="true"
         >
-          <span class="lumen-log-time">{{ l.time }}</span>
-          <span :class="[color(l.level), 'lumen-log-text']">{{ l.text }}</span>
+          <polygon
+            points="0.5,0.5 99.5,0.5 99.5,99.5 10,99.5 0.5,89.5"
+            fill="none"
+            stroke="rgba(175,221,255,0.7)"
+            stroke-width="1.5"
+            vector-effect="non-scaling-stroke"
+          />
+        </svg>
+
+        <!-- 切角区域半透明填充，避免左下角空洞，同时作为内容视觉边界 -->
+        <svg
+          class="lumen-log-corner pointer-events-none absolute bottom-0 left-0"
+          :style="{ width: cornerSize + 'px', height: cornerSize + 'px' }"
+          viewBox="0 0 10 10"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <polygon
+            points="0,10 10,10 0,0"
+            fill="rgba(175,221,255,0.04)"
+          />
+        </svg>
+
+        <!-- 头部：标题与清空按钮两端对齐 -->
+        <div class="lumen-log-header">
+          <span class="lumen-log-title">运行日志</span>
+          <button
+            @click="store.clearLogs()"
+            class="lumen-log-clear"
+            title="清空日志"
+          >
+            <Trash2 :stroke-width="1.5" class="w-3.5 h-3.5" />
+            <span>清空</span>
+          </button>
+        </div>
+
+        <!-- 操作进度条（备份 / 还原 / 升级）：仅在有进行中的任务时显示 -->
+        <Transition name="op-progress">
+          <div v-if="store.progress.active" class="op-progress">
+            <div class="op-progress-meta">
+              <span class="op-progress-label">{{ store.progress.label || "处理中" }}</span>
+              <span class="op-progress-pct">{{ Math.round(store.progress.percent) }}%</span>
+            </div>
+            <div class="op-progress-track">
+              <div
+                class="op-progress-fill"
+                :style="{ width: store.progress.percent + '%' }"
+              ></div>
+            </div>
+          </div>
+        </Transition>
+
+        <!-- 日志内容：底部预留切角高度，避免文字叠到切角区域 -->
+        <div ref="scroller" class="lumen-log-scroll">
+          <p v-if="store.logs.length === 0" class="text-paper-faint/50 italic">
+            等待操作...
+          </p>
+          <div
+            v-for="(l, i) in store.logs"
+            :key="i"
+            class="lumen-log-row animate-fade-in"
+          >
+            <span class="lumen-log-time">{{ l.time }}</span>
+            <span :class="[color(l.level), 'lumen-log-text']">{{ l.text }}</span>
+          </div>
         </div>
       </div>
     </div>
@@ -97,8 +119,14 @@ function color(level: string): string {
 .lumen-log {
   display: flex;
   flex-direction: column;
-  padding-top: 20px;
   min-height: 180px;
+}
+
+/* 外层边框容器：标签骑在顶部边框上，不再推高整个面板 */
+.lumen-log-frame {
+  display: flex;
+  flex-direction: column;
+  padding-top: 12px;
 }
 
 /* 外部标签 */
@@ -111,13 +139,14 @@ function color(level: string): string {
   color: #000;
   padding: 4px 8px;
   margin-bottom: -1px;
-  margin-left: 2px;
+  margin-left: 8px;
+  position: relative;
+  z-index: 3;
   font-family: "Manrope", Arial, sans-serif;
   font-size: 10px;
   line-height: 1;
   letter-spacing: 0.08em;
   font-weight: 700;
-  z-index: 2;
 }
 /* 浅色主题：标签蓝底固定，文字保持黑以保证可读 */
 :root.light .lumen-log-eyebrow {
@@ -133,11 +162,18 @@ function color(level: string): string {
   flex-direction: column;
   background: rgba(0, 0, 0, 0.45);
   overflow: hidden;
-  padding: 18px;
+  padding: 18px 18px 18px 18px;
 }
-.lumen-log-body svg {
+.lumen-log-body > svg {
+  position: absolute;
   inset: 0;
   z-index: 0;
+}
+
+/* 左下角切角装饰填充 */
+.lumen-log-corner {
+  z-index: 0;
+  pointer-events: none;
 }
 /* 浅色主题：背景改为浅色半透明，文字与边框适配，蓝框保留 lumen 蓝 */
 :root.light .lumen-log-body {
@@ -267,13 +303,14 @@ function color(level: string): string {
   transform: translateY(-4px);
 }
 
-/* 日志滚动区 */
+/* 日志滚动区：底部留出切角高度，避免文字叠到切角区域 */
 .lumen-log-scroll {
   position: relative;
   z-index: 1;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  padding-bottom: 24px;
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-size: 12px;
   line-height: 1.65;
