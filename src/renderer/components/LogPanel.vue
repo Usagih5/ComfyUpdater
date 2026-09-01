@@ -5,6 +5,8 @@ import { Trash2, Terminal } from "lucide-vue-next";
 
 const scroller = ref<HTMLElement | null>(null);
 const bodyRef = ref<HTMLElement | null>(null);
+// 用户是否主动向上滚动过（非底部）：true 时停止自动跟随
+const userScrolledUp = ref(false);
 const cornerSize = computed(() => {
   const h = bodyRef.value?.clientHeight ?? 0;
   // 装饰填充不需要覆盖大斜角，只需在左下角留一小块淡色区域即可。
@@ -15,9 +17,21 @@ watch(
   () => store.logs.length,
   async () => {
     await nextTick();
-    if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight;
+    const el = scroller.value;
+    if (!el) return;
+    // 用户已向上滚动时，不强制跳到底部，让用户阅读历史
+    if (userScrolledUp.value) return;
+    el.scrollTop = el.scrollHeight;
   }
 );
+
+// 监听滚动事件：当用户向上滚动（不在底部附近）时标记为手动模式
+function onScroll() {
+  const el = scroller.value;
+  if (!el) return;
+  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+  userScrolledUp.value = !atBottom;
+}
 
 // 预检通过行：含"预检"且未出现"空间不足/偏紧"，判定为正常
 function isPrecheckOk(text: string): boolean {
@@ -110,7 +124,7 @@ function tagFor(level: string, text: string): { label: string; cls: string } | n
         </Transition>
 
         <!-- 日志内容：用 clip-path 裁掉左下角切角区域，避免文字/滚动条溢出 -->
-        <div ref="scroller" class="lumen-log-scroll">
+        <div ref="scroller" class="lumen-log-scroll" @scroll="onScroll">
           <p v-if="store.logs.length === 0" class="text-paper-faint/50 italic">
             等待操作...
           </p>
@@ -125,6 +139,11 @@ function tagFor(level: string, text: string): { label: string; cls: string } | n
                 {{ tagFor(l.level, l.text)!.label }}
               </span>
               <span :class="[color(l.level, l.text), 'lumen-log-text']">{{ l.text }}</span>
+              <span
+                v-if="(l as any)._dupCount"
+                class="text-paper-faint/40 text-[10px] ml-1.5 font-mono select-none"
+                title="连续重复次数（已合并）"
+              >×{{ (l as any)._dupCount + 1 }}</span>
             </span>
           </div>
         </div>

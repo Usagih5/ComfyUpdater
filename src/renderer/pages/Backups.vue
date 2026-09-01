@@ -186,39 +186,40 @@ onMounted(async () => {
         </h1>
         <p class="text-paper-dim text-[13px] mt-1">整目录备份（含 python 依赖环境），一键回滚到任意时间点</p>
       </div>
-      <button
-        v-if="!store.progress.active"
-        v-reveal="{ variant: 'slide-left' }"
-        @click="createBackup"
-        :disabled="!!busyId"
-        class="btn-xform-slide btn-solid h-11 px-5 text-[13px] flex items-center gap-2"
-      >
-        <Plus :stroke-width="2" class="w-4 h-4" />
-        手动新增备份
-      </button>
-      <button
-        v-else
-        v-reveal="{ variant: 'slide-left' }"
-        @click="cancelBackup"
-        :disabled="cancelling"
-        class="btn-ghost h-11 px-5 text-[13px] flex items-center gap-2 !text-bad border-bad/40"
-      >
-        <XCircle :stroke-width="2" class="w-4 h-4" />
-        {{ cancelling ? "中止中" : "中止备份" }}
-      </button>
-
-      <!-- 清理残留：仅在扫描到孤儿备份时出现 -->
-      <button
-        v-if="orphans.length > 0 && !store.progress.active"
-        v-reveal="{ variant: 'slide-left' }"
-        @click="cleanOrphans"
-        :disabled="cleaning"
-        class="btn-ghost h-11 px-5 text-[13px] flex items-center gap-2 !text-warn border-warn/40"
-        :title="`备份中断残留的半成品目录，共 ${fmtBytes(orphansTotal())}`"
-      >
-        <Eraser :stroke-width="2" class="w-4 h-4" />
-        {{ cleaning ? "清理中" : `清理残留 (${orphans.length})` }}
-      </button>
+      <div class="flex items-center gap-3 shrink-0">
+        <!-- 清理残留：仅在扫描到孤儿备份时出现，放在新增备份左边 -->
+        <button
+          v-if="orphans.length > 0 && !store.progress.active"
+          v-reveal="{ variant: 'slide-left' }"
+          @click="cleanOrphans"
+          :disabled="cleaning"
+          class="btn-ghost h-11 px-5 text-[13px] flex items-center gap-2 !text-warn border-warn/40"
+          :title="`备份中断残留的半成品目录，共 ${fmtBytes(orphansTotal())}`"
+        >
+          <Eraser :stroke-width="2" class="w-4 h-4" />
+          {{ cleaning ? "清理中" : `清理残留 (${orphans.length})` }}
+        </button>
+        <button
+          v-if="!store.progress.active"
+          v-reveal="{ variant: 'slide-left' }"
+          @click="createBackup"
+          :disabled="!!busyId"
+          class="btn-xform-slide btn-solid h-11 px-5 text-[13px] flex items-center gap-2"
+        >
+          <Plus :stroke-width="2" class="w-4 h-4" />
+          手动新增备份
+        </button>
+        <button
+          v-else
+          v-reveal="{ variant: 'slide-left' }"
+          @click="cancelBackup"
+          :disabled="cancelling"
+          class="btn-ghost h-11 px-5 text-[13px] flex items-center gap-2 !text-bad border-bad/40"
+        >
+          <XCircle :stroke-width="2" class="w-4 h-4" />
+          {{ cancelling ? "中止中" : "中止备份" }}
+        </button>
+      </div>
     </div>
 
     <div v-if="store.backups.length === 0" class="bezel-shell dash-stagger" style="animation-delay: 50ms">

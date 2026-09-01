@@ -45,10 +45,12 @@ export function requirementsHash(settings: AppSettings): Promise<string> {
 // 按 requirements.txt 更新依赖
 export async function installRequirements(settings: AppSettings, onLog: LogFn): Promise<void> {
   const env = buildEnv(settings);
+  // pip 把 notice / warning / progress 全写到 stderr，不能当 error 处理。
+  // 否则 "[notice] A new release of pip is available" 会标红刷屏。
   const code = await runAsync(
     pythonExe(settings),
     ["-m", "pip", "install", "-r", requirementsPath(settings)],
-    { cwd: settings.rootDir, env },
+    { cwd: settings.rootDir, env, stderrLevel: "info" },
     onLog
   );
   if (code !== 0) throw new Error("pip install -r requirements.txt 失败");
@@ -64,7 +66,7 @@ export async function installSnapshot(
   const code = await runAsync(
     pythonExe(settings),
     ["-m", "pip", "install", "-r", snapshotPath],
-    { cwd: settings.rootDir, env },
+    { cwd: settings.rootDir, env, stderrLevel: "info" },
     onLog
   );
   if (code !== 0) throw new Error("pip install -r snapshot 失败");

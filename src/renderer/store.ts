@@ -33,6 +33,13 @@ export const store = reactive({
   busy: false,
   isMaximized: false,
 
+  // 「有操作正在进行」的权威标志：busy（单次异步锁）或 progress.active（长流程进度）任一为真即为真。
+  // 升级是长流程，busy 会被 loadVersions 的 finally 误清，所以以 progress.active 为主判断依据，
+  // 用此 computed 统一对外暴露，避免各页面各自判断导致锁不住。
+  get operationActive(): boolean {
+    return this.busy || this.progress.active;
+  },
+
   // 首屏检测中→数据就绪的淡入控制（reactive 共享给子组件）
   statusReady: false,
   backupsReady: false,
@@ -53,6 +60,13 @@ export const store = reactive({
     if (!entry.time) {
       const now = new Date();
       entry.time = now.toLocaleTimeString("zh-CN", { hour12: false });
+    }
+    // 连续相同文本合并：避免下载进度等高频重复行刷屏。
+    // 只在 level + text 都与上一条相同时才合并（计数+1），否则正常追加。
+    const last = this.logs[this.logs.length - 1];
+    if (last && last.level === entry.level && last.text === entry.text) {
+      (last as any)._dupCount = ((last as any)._dupCount || 0) + 1;
+      return; // 不追加新行
     }
     this.logs.push(entry);
     if (this.logs.length > 500) this.logs.shift();

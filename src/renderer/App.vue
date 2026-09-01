@@ -383,12 +383,15 @@ watch(
             v-for="item in nav"
             :key="item.id"
             :data-tab-id="item.id"
-            @click="store.currentPage = item.id as any"
-            class="group relative z-10 flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold transition-colors duration-300 cursor-pointer"
+            @click="!store.operationActive && (store.currentPage = item.id as any)"
+            :disabled="store.operationActive"
+            class="group relative z-10 flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-semibold transition-colors duration-300"
             :class="
-              store.currentPage === item.id
-                ? '!text-void font-bold'
-                : 'text-paper-dim hover:text-paper hover:bg-black/5 dark:hover:bg-white/10'
+              store.operationActive
+                ? 'cursor-not-allowed opacity-50 text-paper-dim'
+                : store.currentPage === item.id
+                  ? '!text-void font-bold cursor-pointer'
+                  : 'text-paper-dim hover:text-paper hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer'
             "
           >
             <component
@@ -439,6 +442,30 @@ watch(
       </div>
     </header>
 
+    <!-- 全局「操作进行中」横幅：升级/备份/还原等长流程期间常驻显示，
+         即使切到非版本页也能一眼知道后台在跑操作，避免误触二次操作。 -->
+    <Transition name="banner">
+      <div
+        v-if="store.operationActive"
+        class="sticky top-[60px] z-20 mx-auto max-w-6xl px-4"
+      >
+        <div
+          class="flex items-center gap-2.5 px-4 py-2 rounded-xl border border-accent/40 bg-accent/10 text-accent text-[12.5px] font-medium backdrop-blur-sm"
+        >
+          <span class="relative flex h-2.5 w-2.5 shrink-0">
+            <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent/60"></span>
+            <span class="relative inline-flex h-2.5 w-2.5 rounded-full bg-accent"></span>
+          </span>
+          <span class="flex-1 min-w-0 truncate">
+            {{ store.progress.label || "操作进行中，请勿关闭或切换页面…" }}
+          </span>
+          <span class="shrink-0 font-mono text-[11px] text-accent/80">
+            {{ Math.round(store.progress.percent) }}%
+          </span>
+        </div>
+      </div>
+    </Transition>
+
     <!-- StatusBar（细线，非粘性大栏） -->
     <StatusBar />
 
@@ -470,6 +497,18 @@ watch(
 }
 .page-enter-from {
   opacity: 0;
+}
+
+/* 全局操作横幅：下滑淡入 + 轻微位移，消失时上浮淡出 */
+.banner-enter-active,
+.banner-leave-active {
+  transition: opacity 0.35s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.banner-enter-from,
+.banner-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
 }
 
 /* 顶部导航滑动指示器：translateX + width 平滑滑动（tab 同款弹性曲线） */

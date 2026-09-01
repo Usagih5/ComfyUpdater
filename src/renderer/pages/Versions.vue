@@ -169,6 +169,9 @@ watch(
 let sizeUnsub: (() => void) | null = null;
 
 async function loadVersions(doFetch: boolean) {
+  // 升级/还原等操作中禁止重拉版本列表：避免把 busy 翻转干扰 operationActive 锁，
+  // 也避免列表刷新打断用户的升级选择。
+  if (store.operationActive) return;
   store.busy = true;
   currentStep.value = -1;
   unsub.value?.();
@@ -505,10 +508,10 @@ onUnmounted(() => {
     </div>
       <button
         @click="loadVersions(true)"
-        :disabled="store.busy || !hasGitRepo"
+        :disabled="store.operationActive || !hasGitRepo"
         class="btn-xform-slide btn-ghost pill h-11 px-6 flex items-center gap-2 text-[13px]"
       >
-        <RefreshCw :stroke-width="1.5" class="w-4 h-4" :class="store.busy && 'animate-spin'" />
+        <RefreshCw :stroke-width="1.5" class="w-4 h-4" :class="store.operationActive && 'animate-spin'" />
         刷新版本列表
       </button>
     </div>
@@ -531,7 +534,7 @@ onUnmounted(() => {
         </div>
         <button
           @click="initRepo"
-          :disabled="store.busy"
+          :disabled="store.operationActive"
           class="btn-xform-slide btn-solid h-10 px-4 text-[12.5px] flex items-center gap-2 shrink-0"
         >
           <GitBranch :stroke-width="2" class="w-4 h-4" />
@@ -751,11 +754,11 @@ onUnmounted(() => {
           <button
             v-if="!hasBlocker"
             @click="doUpdate"
-            :disabled="store.busy || !selected || !hasGitRepo"
+            :disabled="store.operationActive || !selected || !hasGitRepo"
             class="btn-xform-slide btn-solid w-full h-12 text-[14px]"
           >
             <Check class="icon-emph w-4 h-4" />
-            {{ store.busy ? "执行中" : "开始升级" }}
+            {{ store.operationActive ? "升级进行中…" : "开始升级" }}
           </button>
 
           <!-- 按钮隐藏时说明去向，避免用户困惑 -->
@@ -806,10 +809,16 @@ onUnmounted(() => {
                 v-for="(v, i) in filtered"
                 :key="v.tag"
                 :ref="(el) => setItemRef(v.tag, el)"
-                :style="{ transitionDelay: store.busy ? `${Math.min(i, 12) * 24}ms` : '0ms' }"
-                @click="selected = v.tag"
-                class="w-full flex items-center justify-between gap-3 px-4 py-1.5 rounded-xl text-left transition-colors duration-200 cursor-pointer border version-item"
-                :class="selected === v.tag ? 'version-selected' : 'version-idle'"
+                :style="{ transitionDelay: store.operationActive ? `${Math.min(i, 12) * 24}ms` : '0ms' }"
+                @click="!store.operationActive && (selected = v.tag)"
+                :disabled="store.operationActive"
+                class="w-full flex items-center justify-between gap-3 px-4 py-1.5 rounded-xl text-left transition-colors duration-200 border version-item"
+                :class="[
+                  store.operationActive
+                    ? 'opacity-50 cursor-not-allowed version-locked'
+                    : 'cursor-pointer',
+                  selected === v.tag ? 'version-selected' : 'version-idle',
+                ]"
               >
                 <div class="flex items-center gap-3 min-w-0">
                   <GitCommit :stroke-width="1.5" class="w-4 h-4 text-paper shrink-0" />
