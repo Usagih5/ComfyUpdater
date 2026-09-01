@@ -228,6 +228,12 @@ export async function stashPush(
 ): Promise<boolean> {
   const repo = gitDir(settings.rootDir);
   const env = buildEnv(settings, repo);
+  // 预检：工作区无改动时直接返回 false。
+  // 否则部分 git 版本在干净工作区下 `git stash push` 仍会创建一条空条目
+  // （exit 0 + "No local changes to save"），导致"是否真的保护了改动"误判为 true，
+  // 进而回滚后多余的 stashPop 会弹错条目、扰乱 stash 栈。
+  const dirty = await dirtyFiles(settings);
+  if (dirty.length === 0) return false;
   const before = await stashCount(settings);
   const code = await runAsync(
     "git",

@@ -485,9 +485,15 @@ export function registerHandlers(): void {
               log("info", `回滚代码到升级前: ${before?.tag || "?"} (${rollbackRef.slice(0, 8)})`);
               await git.checkoutRef(s, rollbackRef, log, { clean: false });
 
-              // 回滚完成，把刚才保护的改动还回去（升级前的原始改动）。
-              // 失败不阻断：改动仍在 stash 中，不会丢。
-              if (stashedNow) {
+              // 回滚完成，把用户改动还回去。注意 stash 栈可能不止一条：
+              //   - 若升级在 switchTo 之前就失败，用户改动此刻仍在工作区，上面
+              //     stashPush 压入了 "rollback-protect"；
+              //   - 若升级已走到 switchTo（它内部 `git stash --include-untracked`），
+              //     用户改动被收进 "WIP on ..." 条目，工作区此时是干净的，上面的
+              //     stashPush 会返回 false（无改动可压），但 WIP 条目仍在栈里。
+              // 两种情况都要还原：从栈顶依次 pop，直到栈空或遇到冲突为止。
+              // 这样无论崩溃发生在哪个子阶段，用户改动最终都尽量回到原位。
+              while ((await git.stashCount(s)) > 0) {
                 if (await git.stashPop(s, log)) {
                   log("info", "已将工作区改动恢复回原位");
                 } else {
@@ -497,6 +503,7 @@ export function registerHandlers(): void {
                     `工作区改动自动恢复失败（可能存在冲突），改动仍安全保存在 stash 中。\n` +
                       `  stash 栈现有 ${n} 条，可手动执行：git stash list / git stash pop`
                   );
+                  break;
                 }
               }
             } else {
@@ -678,7 +685,7 @@ export function registerHandlers(): void {
         log("warn", `检测到上次升级未完成（阶段: ${pending.phase}），开始恢复到升级前环境...`);
         const ref = pending.beforeCommit;
         if (ref && /^[0-9a-f]{40}$/i.test(ref)) {
-          // 与 update 回滚一致：先 stash 保护，再 checkout，最后尝试恢复
+          // 与 update 回滚一致：先把工作区残留改动压栈保护，再 checkout，最后还原
           const stashedNow = await git.stashPush(s, log, "comfyupdater: crash-recover-protect");
           if (stashedNow) log("info", "回滚前已把工作区残留改动存入 stash 保护");
 
@@ -686,12 +693,15 @@ export function registerHandlers(): void {
           // 不用 clean：避免误删用户未跟踪文件，详见 update 回滚处说明
           await git.checkoutRef(s, ref, log, { clean: false });
 
-          if (stashedNow) {
+          // 还原用户改动：弹空 stash 栈（含 switchTo 遗留的 WIP 与上面的保护条目），
+          // 遇到冲突则停。保证无论崩溃发生在 switch/deps 的哪个子阶段，改动都尽量回来。
+          while ((await git.stashCount(s)) > 0) {
             if (await git.stashPop(s, log)) {
               log("info", "已将工作区改动恢复回原位");
             } else {
               const n = await git.stashCount(s);
               log("warn", `工作区改动自动恢复失败，改动仍安全保存在 stash 中（现有 ${n} 条），可手动 git stash pop`);
+              break;
             }
           }
         } else {
