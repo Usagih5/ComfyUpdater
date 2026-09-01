@@ -196,7 +196,14 @@ export async function switchTo(settings: AppSettings, target: string, onLog: Log
   const repo = gitDir(settings.rootDir);
   const env = buildEnv(settings, repo);
 
-  await runAsync("git", ["stash", "--include-untracked"], { cwd: repo, env, stderrLevel: "info" }, onLog);
+  // 注意：所有 ComfyUpdater 自己产生的 stash 都统一带 "comfyupdater:" 前缀标记，
+  // 以便崩溃恢复时只还原"我们压的"条目，不碰用户升级前自己手动 stash 的历史改动。
+  await runAsync(
+    "git",
+    ["stash", "push", "--include-untracked", "-m", "comfyupdater: switch-protect"],
+    { cwd: repo, env, stderrLevel: "info" },
+    onLog
+  );
   const code = await runAsync("git", ["checkout", target], { cwd: repo, env, stderrLevel: "info" }, onLog);
   if (code !== 0) throw new Error(`切换到 ${target} 失败`);
   await runAsync("git", ["clean", "-fd"], { cwd: repo, env, stderrLevel: "info" }, onLog);
@@ -258,6 +265,29 @@ export async function stashPop(settings: AppSettings, onLog: LogFn): Promise<boo
     onLog
   );
   return code === 0;
+}
+
+// 只还原 ComfyUpdater 自己产生的 stash 条目，不碰用户升级前手动 stash 的历史改动。
+//
+// 所有产品产生的 stash 都带 "comfyupdater:" 前缀（见 stashPush / switchTo）。
+// 崩溃恢复时从栈顶向下弹：栈顶若是我们压的（switch-protect / rollback-protect /
+// crash-recover-protect）就弹回还原用户改动；一旦遇到不带前缀的条目（用户的旧
+// stash）立即停手，绝不越界；遇到冲突弹不动也停（改动安全留在栈里）。这样即便
+// 用户升级前自己 `git stash` 过，也不会被误弹回工作区造成混淆或覆盖。
+export async function popOwnedStash(settings: AppSettings, onLog: LogFn): Promise<void> {
+  const repo = gitDir(settings.rootDir);
+  const env = buildEnv(settings, repo);
+  while (true) {
+    // 注意：runAsync 返回的是退出码而非 stdout，这里必须用 execFileAsync 取列表文本
+    const r = await execFileAsync("git", ["stash", "list"], { cwd: repo, env });
+    if (r.code !== 0) break;
+    const list = r.stdout.trim();
+    // 没有我们自己的条目了（含用户旧 stash 已出现在栈顶）就停
+    if (!list.includes("comfyupdater:")) break;
+    const top = list.split(/\r?\n/)[0];
+    if (!top.includes("comfyupdater:")) break;
+    if (!(await stashPop(settings, onLog))) break;
+  }
 }
 
 // stash 栈条数（升级完成后提示用户找回历史改动用）

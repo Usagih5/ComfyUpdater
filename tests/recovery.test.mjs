@@ -206,6 +206,41 @@ console.log("\n== R6 stash 保护边界：无改动时 stashPush 不产生条目
   check("无改动时不产生 stash 条目", made === false && (await git.stashCount(settings)) === before, `resetStatus=${JSON.stringify(statusAfterReset)} before=${before} made=${made}`);
 }
 
+console.log("\n== R7 边界：升级前已有用户手动 stash，崩溃恢复不应误弹旧 stash ==");
+{
+  await resetRepo();
+  // 模拟用户升级前自己手动 stash 了一条旧改动（与升级无关）
+  writeFileSync(join(repoDir, "old_change.py"), "# some old WIP\n");
+  await gitRun(["add", "-A"]).catch(() => {});
+  await gitRun(["stash", "push", "--include-untracked", "-m", "user-manual-old"]).catch(() => {});
+  const stashBeforeSwitch = (await gitRun(["stash", "list"])).trim();
+  console.log("  [diag] 升级前手动 stash:\n" + stashBeforeSwitch.split("\n").map((l) => "    " + l).join("\n"));
+
+  // 升级中又产生一处工作区改动并走到 switchTo（内部 stash 收成 WIP）
+  writeFileSync(join(repoDir, "my_edit.py"), "# user local edit\n");
+  const before = await git.currentRef(settings);
+  await git.switchTo(settings, "v0.10.0", logFn); // WIP 压栈，old_change 下沉
+
+  // 崩溃恢复（与 handlers 新逻辑一致：只还原带 comfyupdater: 前缀的产品 stash）
+  const stashedNow = await git.stashPush(settings, logFn, "comfyupdater: crash-recover-protect");
+  await git.checkoutRef(settings, before.commit, logFn, { clean: false });
+  await git.popOwnedStash(settings, logFn);
+
+  const stashAfter = (await gitRun(["stash", "list"])).trim();
+  const myEdit = existsSync(join(repoDir, "my_edit.py")) ? readFileSync(join(repoDir, "my_edit.py"), "utf-8") : "<MISSING>";
+  const oldChange = existsSync(join(repoDir, "old_change.py")) ? readFileSync(join(repoDir, "old_change.py"), "utf-8") : "<MISSING>";
+  console.log("  [diag] 恢复后 stash:\n" + (stashAfter || "(空)").split("\n").map((l) => "    " + l).join("\n"));
+  console.log(`  [diag] my_edit.py=${JSON.stringify(myEdit)}  old_change.py=${JSON.stringify(oldChange)}`);
+  // 期望：本次升级的改动(my_edit)被还原；升级前已有的旧 stash(user-manual-old)应保留在栈中不被误弹
+  check("本次升级的改动(my_edit)被还原", norm(myEdit) === "# user local edit", `my_edit.py=${JSON.stringify(myEdit)}`);
+  check("升级前已有的旧 stash 未被误弹回工作区", !existsSync(join(repoDir, "old_change.py")), `old_change.py=${JSON.stringify(oldChange)}`);
+  check("升级前已有的旧 stash 仍安全留在栈中", stashAfter.includes("user-manual-old"), `stashAfter=${JSON.stringify(stashAfter)}`);
+  // 清理
+  await gitRun(["stash", "clear"]).catch(() => {});
+  rmSync(join(repoDir, "my_edit.py"), { force: true });
+  rmSync(join(repoDir, "old_change.py"), { force: true });
+}
+
 console.log(`\n===== RECOVERY SUMMARY: ${pass} passed, ${fail} failed =====`);
 if (failures.length) { console.log("失败项:\n - " + failures.join("\n - ")); process.exit(1); }
 process.exit(0);

@@ -21,5 +21,7 @@ src/shared/*.js.map
 *.map
 tests/.tmp/
 tests/.out.txt
+tests/.out_core.txt
+tests/.tsc.txt
 tests/.recovery_out.txt
 tests/.recovery_out.*
