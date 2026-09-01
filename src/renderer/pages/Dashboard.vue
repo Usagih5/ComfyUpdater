@@ -15,12 +15,12 @@ function updateTime() {
 defineProps<{ refresh: () => void }>();
 
 async function launchGPU() {
-  await invoke("launch", "gpu");
-  store.comfyRunning = true;
+  const r = await invoke("launch", "gpu") as any;
+  if (r?.ok) store.comfyRunning = true;
 }
 async function launchCPU() {
-  await invoke("launch", "cpu");
-  store.comfyRunning = true;
+  const r = await invoke("launch", "cpu") as any;
+  if (r?.ok) store.comfyRunning = true;
 }
 async function stopComfyUI() {
   const r = await invoke("stopComfyUI") as any;

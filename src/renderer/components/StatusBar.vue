@@ -4,8 +4,8 @@ import { Play, ArrowUpRight, Square } from "lucide-vue-next";
 import { invoke } from "../composables/useApi";
 
 async function launchGPU() {
-  await invoke("launch", "gpu");
-  store.comfyRunning = true;
+  const r = await invoke("launch", "gpu") as any;
+  if (r?.ok) store.comfyRunning = true;
 }
 async function stopComfyUI() {
   const r = await invoke("stopComfyUI") as any;
