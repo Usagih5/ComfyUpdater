@@ -494,14 +494,13 @@ export function registerHandlers(): void {
               // 两种情况都要还原：用 popOwnedStash 只弹带 "comfyupdater:" 前缀的条目
               // （含 switch-protect 与 rollback-protect），绝不碰用户升级前自己手动
               // stash 的历史改动；遇到冲突弹不动也停（改动安全留在栈里）。
-              await git.popOwnedStash(s, log);
+              const remainingOwned = await git.popOwnedStash(s, log);
               {
-                const n = await git.stashCount(s);
-                if (n > 0) {
+                if (remainingOwned > 0) {
                   log(
                     "warn",
                     `部分工作区改动自动恢复失败（可能存在冲突），改动仍安全保存在 stash 中。\n` +
-                      `  stash 栈现有 ${n} 条，可手动执行：git stash list / git stash pop`
+                      `  我们压入的 stash 中还有 ${remainingOwned} 条未还原，可手动执行：git stash list / git stash pop`
                   );
                 } else {
                   log("info", "已将工作区改动恢复回原位");
@@ -697,11 +696,10 @@ export function registerHandlers(): void {
           // 还原用户改动：用 popOwnedStash 只弹带 "comfyupdater:" 前缀的条目
           // （含 switchTo 遗留的 switch-protect 与上面的 crash-recover-protect），
           // 绝不碰用户升级前自己手动 stash 的历史改动；遇到冲突弹不动也停。
-          await git.popOwnedStash(s, log);
+          const remainingOwned = await git.popOwnedStash(s, log);
           {
-            const n = await git.stashCount(s);
-            if (n > 0) {
-              log("warn", `部分工作区改动自动恢复失败，改动仍安全保存在 stash 中（现有 ${n} 条），可手动 git stash pop`);
+            if (remainingOwned > 0) {
+              log("warn", `部分工作区改动自动恢复失败，改动仍安全保存在 stash 中（我们压入的 stash 还有 ${remainingOwned} 条未还原），可手动 git stash pop`);
             } else {
               log("info", "已将工作区改动恢复回原位");
             }

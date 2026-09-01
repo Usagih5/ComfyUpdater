@@ -274,7 +274,9 @@ export async function stashPop(settings: AppSettings, onLog: LogFn): Promise<boo
 // crash-recover-protect）就弹回还原用户改动；一旦遇到不带前缀的条目（用户的旧
 // stash）立即停手，绝不越界；遇到冲突弹不动也停（改动安全留在栈里）。这样即便
 // 用户升级前自己 `git stash` 过，也不会被误弹回工作区造成混淆或覆盖。
-export async function popOwnedStash(settings: AppSettings, onLog: LogFn): Promise<void> {
+// 返回：弹完后栈里仍剩下的「comfyupdater:」前缀条目数（即我们未能自动还原的条目）。
+// 调用方可据此只统计「我们自己的」未还原条数，避免把用户升级前的旧 stash 条数也算进提示里。
+export async function popOwnedStash(settings: AppSettings, onLog: LogFn): Promise<number> {
   const repo = gitDir(settings.rootDir);
   const env = buildEnv(settings, repo);
   while (true) {
@@ -288,6 +290,13 @@ export async function popOwnedStash(settings: AppSettings, onLog: LogFn): Promis
     if (!top.includes("comfyupdater:")) break;
     if (!(await stashPop(settings, onLog))) break;
   }
+  // 统计剩余我方条目数：只数带前缀的，用户的旧 stash 不算
+  const r = await execFileAsync("git", ["stash", "list"], { cwd: repo, env });
+  if (r.code !== 0) return 0;
+  return r.stdout
+    .split(/\r?\n/)
+    .filter((s) => s.trim().includes("comfyupdater:"))
+    .length;
 }
 
 // stash 栈条数（升级完成后提示用户找回历史改动用）
