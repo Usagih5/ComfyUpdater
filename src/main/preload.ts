@@ -20,6 +20,7 @@ const api = {
   // 立即检查数据目录保护状态（用户手动触发，跳过缓存）
   checkProtection: () => ipcRenderer.invoke("checkProtection"),
   launch: (mode: "gpu" | "cpu") => ipcRenderer.invoke("launch", mode),
+  stopComfyUI: () => ipcRenderer.invoke("stopComfyUI"),
   windowControl: (action: "minimize" | "maximize" | "close") =>
     ipcRenderer.invoke("windowControl", action),
   applyWindowSize: (w: number, h: number) => ipcRenderer.invoke("applyWindowSize", w, h),

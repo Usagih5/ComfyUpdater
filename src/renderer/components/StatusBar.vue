@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { store } from "../store";
-import { Play, ArrowUpRight } from "lucide-vue-next";
+import { Play, ArrowUpRight, Square } from "lucide-vue-next";
 import { invoke } from "../composables/useApi";
 
-function launchGPU() {
-  invoke("launch", "gpu");
+async function launchGPU() {
+  await invoke("launch", "gpu");
+  store.comfyRunning = true;
+}
+async function stopComfyUI() {
+  const r = await invoke("stopComfyUI") as any;
+  if (r?.ok) store.comfyRunning = false;
 }
 </script>
 
@@ -56,12 +61,14 @@ function launchGPU() {
 
       <button
         v-reveal="{ variant: 'slide-left' }"
-        @click="launchGPU"
-        class="btn-xform-slide btn-solid group ml-auto shrink-0 h-9 px-5 text-[12px] mr-4"
+        @click="store.comfyRunning ? stopComfyUI() : launchGPU()"
+        :class="store.comfyRunning ? 'btn-xform-slide btn-ghost !text-bad border-bad/40 group' : 'btn-xform-slide btn-solid group'"
+        class="ml-auto shrink-0 h-9 px-5 text-[12px] mr-4"
       >
-        <Play :stroke-width="1.75" class="w-3.5 h-3.5" />
-        启动 ComfyUI
-        <ArrowUpRight :stroke-width="2" class="w-3 h-3 transition-transform duration-300 ease-spring group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+        <Square v-if="store.comfyRunning" :stroke-width="1.75" class="w-3.5 h-3.5" />
+        <Play v-else :stroke-width="1.75" class="w-3.5 h-3.5" />
+        {{ store.comfyRunning ? "停止 ComfyUI" : "启动 ComfyUI" }}
+        <ArrowUpRight v-if="!store.comfyRunning" :stroke-width="2" class="w-3 h-3 transition-transform duration-300 ease-spring group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
       </button>
     </div>
   </div>

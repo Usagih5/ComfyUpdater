@@ -3,7 +3,7 @@ import { onMounted, onUnmounted, onUpdated, onActivated, computed, ref, nextTick
 import { store } from "../store";
 import LogPanel from "../components/LogPanel.vue";
 import { invoke } from "../composables/useApi";
-import { Play, Cpu, ArrowUpRight, ShieldCheck, GitCommit, Boxes, Layers, Thermometer, MemoryStick, MonitorSmartphone } from "lucide-vue-next";
+import { Play, Square, Cpu, ArrowUpRight, ShieldCheck, GitCommit, Boxes, Layers, Thermometer, MemoryStick, MonitorSmartphone } from "lucide-vue-next";
 
 const nowTime = ref("—");
 let systemTimer: ReturnType<typeof setInterval> | null = null;
@@ -14,11 +14,17 @@ function updateTime() {
 
 defineProps<{ refresh: () => void }>();
 
-function launchGPU() {
-  invoke("launch", "gpu");
+async function launchGPU() {
+  await invoke("launch", "gpu");
+  store.comfyRunning = true;
 }
-function launchCPU() {
-  invoke("launch", "cpu");
+async function launchCPU() {
+  await invoke("launch", "cpu");
+  store.comfyRunning = true;
+}
+async function stopComfyUI() {
+  const r = await invoke("stopComfyUI") as any;
+  if (r?.ok) store.comfyRunning = false;
 }
 function goVersions() {
   store.currentPage = "versions";
@@ -171,6 +177,7 @@ onActivated(replayDashStagger);
 
             <div class="flex flex-wrap items-center gap-3 mt-5">
               <button
+                v-if="!store.comfyRunning"
                 @click="launchGPU"
                 class="btn-xform-slide group btn-solid h-12 px-7 text-[14px]"
                 style="animation-delay: 40ms"
@@ -182,7 +189,11 @@ onActivated(replayDashStagger);
                   class="w-3.5 h-3.5 transition-transform duration-300 ease-spring group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
                 />
               </button>
-              <button @click="launchCPU" class="btn-xform-slide btn-ghost pill h-12 px-7 text-[14px] flex items-center gap-2 cursor-pointer" style="animation-delay: 100ms">
+              <button v-else @click="stopComfyUI" class="btn-xform-slide btn-ghost h-12 px-7 text-[14px] flex items-center gap-2 !text-bad border-bad/40 cursor-pointer" style="animation-delay: 40ms">
+                <Square :stroke-width="2" class="w-4 h-4" />
+                停止 ComfyUI
+              </button>
+              <button v-if="!store.comfyRunning" @click="launchCPU" class="btn-xform-slide btn-ghost pill h-12 px-7 text-[14px] flex items-center gap-2 cursor-pointer" style="animation-delay: 100ms">
                 <Cpu :stroke-width="1.5" class="w-4 h-4" />
                 启动 (CPU)
               </button>

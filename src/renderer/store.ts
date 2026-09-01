@@ -40,6 +40,10 @@ export const store = reactive({
     return this.busy || this.progress.active;
   },
 
+  // ComfyUI 进程运行状态：由前端 launch/stop 操作维护。
+  // 用于 StatusBar / Dashboard 按钮切换"启动 ↔ 停止"态。
+  comfyRunning: false,
+
   // 首屏检测中→数据就绪的淡入控制（reactive 共享给子组件）
   statusReady: false,
   backupsReady: false,
