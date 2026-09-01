@@ -216,6 +216,44 @@ export async function dirtyFiles(settings: AppSettings): Promise<string[]> {
     .filter(Boolean);
 }
 
+// 把当前工作区改动（含未跟踪文件）压入 stash 保护起来，返回是否真的产生了新条目。
+//
+// 用于回滚前保护用户改动：回滚要执行 checkout --force，它会丢弃工作区一切改动。
+// 若升级在 switchTo 的 stash 之前就失败（或 stash 本身失败），用户改动仍在工作区，
+// 此时直接 checkout 会造成不可逆丢失。先压栈再回滚，改动就多一层保险。
+export async function stashPush(
+  settings: AppSettings,
+  onLog: LogFn,
+  message: string
+): Promise<boolean> {
+  const repo = gitDir(settings.rootDir);
+  const env = buildEnv(settings, repo);
+  const before = await stashCount(settings);
+  const code = await runAsync(
+    "git",
+    ["stash", "push", "--include-untracked", "-m", message],
+    { cwd: repo, env, stderrLevel: "info" },
+    onLog
+  );
+  if (code !== 0) return false;
+  const after = await stashCount(settings);
+  return after > before;
+}
+
+// 尝试把最近一次 stash 弹回工作区。成功返回 true。
+// 冲突或工作区不干净时会失败 —— 此时改动仍安全留在 stash 里，不会被丢弃。
+export async function stashPop(settings: AppSettings, onLog: LogFn): Promise<boolean> {
+  const repo = gitDir(settings.rootDir);
+  const env = buildEnv(settings, repo);
+  const code = await runAsync(
+    "git",
+    ["stash", "pop"],
+    { cwd: repo, env, stderrLevel: "info" },
+    onLog
+  );
+  return code === 0;
+}
+
 // stash 栈条数（升级完成后提示用户找回历史改动用）
 export async function stashCount(settings: AppSettings): Promise<number> {
   const r = await execFileAsync("git", ["stash", "list"], {

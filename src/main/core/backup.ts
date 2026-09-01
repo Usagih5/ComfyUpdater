@@ -346,12 +346,16 @@ export async function createBackup(
   } catch (e: any) {
     if (e instanceof BackupAbortError) {
       onLog("warn", "备份已中止，删除未完成部分...");
-      cleanupActiveBackup();
+      if (cleanupActiveBackup(onLog)) {
+        onLog("info", "备份半成品已清理");
+      }
       throw e;
     }
     // 其他错误也清理半成品目录
     onLog("error", `备份失败，清理半成品: ${e?.message || e}`);
-    cleanupActiveBackup();
+    if (cleanupActiveBackup(onLog)) {
+      onLog("info", "备份半成品已清理");
+    }
     throw e;
   } finally {
     activeBackup = null;
@@ -403,20 +407,30 @@ export function cancelBackup(): void {
   }
 }
 
-// 删除进行中的备份临时目录
-function cleanupActiveBackup(): void {
-  if (!activeBackup) return;
+// 删除进行中的备份临时目录。
+// 返回是否删除成功 —— 失败（7z 子进程尚未完全退出、文件被占用）时
+// 半成品目录会留在磁盘上，必须如实告知用户，否则他会以为已经清干净了。
+function cleanupActiveBackup(onLog?: LogFn): boolean {
+  if (!activeBackup) return true;
   const { cwd, id } = activeBackup;
   try {
     if (existsSync(cwd)) rmSync(cwd, { recursive: true, force: true });
     // manifest 在备份完成时才写入，中止时不会有该 id 记录，无需清理清单
     void id;
-  } catch {
-    /* ignore */
+    return !existsSync(cwd);
+  } catch (e: any) {
+    onLog?.(
+      "warn",
+      `半成品目录删除失败（可能仍被占用）: ${cwd}\n` +
+        `  该目录不会出现在备份列表中，可在备份页用「清理残留」删除，或稍后重试。`
+    );
+    return false;
   }
 }
 
-class BackupAbortError extends Error {
+// 导出以便调用方（handlers.ts）区分「用户主动中止」与「真实失败」，
+// 两者需要的兜底处理不同：中止时代码尚未改动，不应触发 git 回滚。
+export class BackupAbortError extends Error {
   constructor() {
     super("backup aborted");
     this.name = "BackupAbortError";

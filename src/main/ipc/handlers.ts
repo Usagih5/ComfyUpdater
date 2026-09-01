@@ -11,6 +11,11 @@ import * as settings from "../core/settings.js";
 import * as finder from "../core/finder.js";
 import * as system from "../core/system.js";
 import { LogFn } from "../core/env.js";
+import {
+  readPendingUpdate,
+  writePendingUpdate,
+  clearPendingUpdate,
+} from "../core/updateState.js";
 
 let manualBackupController: AbortController | null = null;
 // 升级内嵌备份的控制器：让升级过程中的备份也能被"中止"优雅中断
@@ -300,6 +305,11 @@ export function registerHandlers(): void {
       // 连"升级前是什么版本"都拿不到，也就无从回滚。
       let before: { tag: string; commit: string } | null = null;
       let backupId: string | null = null;
+      // 当前阶段：决定 catch 里是否需要回滚代码。
+      // 关键：备份/快照阶段代码还没动过，此时中断不应执行任何 git 操作 ——
+      // 旧实现无脑回滚（checkout --force + clean -fd），会把用户自己的工作区
+      // 改动和未跟踪文件一并清掉，属于纯误伤。
+      let stage: "pre" | "backup" | "switch" | "deps" = "pre";
 
       try {
         log("info", `=== 开始升级到 ${opts.target} ===`);
@@ -327,6 +337,16 @@ export function registerHandlers(): void {
         log("progress", "4|步骤0/4 记录当前版本");
 
         // 步骤1：整目录备份（耗时大头，约占整体进度 70%）
+        stage = "backup";
+        // 立刻落盘：此后若崩溃，重启时能据此把环境恢复回 before.commit
+        writePendingUpdate(s.rootDir, {
+          phase: "backup",
+          beforeTag: before.tag,
+          beforeCommit: before.commit,
+          backupId: null,
+          target: opts.target,
+          startedAt: new Date().toISOString(),
+        });
         if (opts.fullBackup) {
           log("info", "步骤1/4: 整目录备份...");
           log("progress", "5|步骤1/4 准备备份");
@@ -353,6 +373,15 @@ export function registerHandlers(): void {
           );
           backupId = manifest.id;
           log("info", `备份完成: ${backupId}`);
+          // 备份完成后立即记下 id：崩溃时靠它还原文件
+          writePendingUpdate(s.rootDir, {
+            phase: "backup",
+            beforeTag: before.tag,
+            beforeCommit: before.commit,
+            backupId,
+            target: opts.target,
+            startedAt: new Date().toISOString(),
+          });
         } else {
           // 轻量模式：不拷贝文件，但必须登记一条 git-only 备份，
           // 否则后续步骤失败时没有任何可回滚的依据。
@@ -370,11 +399,30 @@ export function registerHandlers(): void {
         await pip.freezeSnapshot(s, snapPath, log);
 
         // 步骤3：git 切换
+        // 从这一步起代码会被改动，崩溃后必须回滚，因此切换前先把 phase 落盘。
+        stage = "switch";
+        writePendingUpdate(s.rootDir, {
+          phase: "switch",
+          beforeTag: before.tag,
+          beforeCommit: before.commit,
+          backupId,
+          target: opts.target,
+          startedAt: new Date().toISOString(),
+        });
         log("progress", "81|步骤3/4 切换版本");
         log("info", `步骤3/4: 切换到 ${opts.target} ...`);
         await git.switchTo(s, opts.target, log);
 
         // 步骤4：依赖更新
+        stage = "deps";
+        writePendingUpdate(s.rootDir, {
+          phase: "deps",
+          beforeTag: before.tag,
+          beforeCommit: before.commit,
+          backupId,
+          target: opts.target,
+          startedAt: new Date().toISOString(),
+        });
         log("progress", "90|步骤4/4 更新依赖");
         if (opts.withDeps) {
           // requirements 与上次成功安装一致时跳过：便携版全量依赖检查
@@ -403,43 +451,121 @@ export function registerHandlers(): void {
         invalidateDetectCache(); // 版本/依赖可能变化
         return { success: true, message: `已升级到 ${opts.target}` };
       } catch (err: any) {
-        log("error", `升级失败: ${err?.message || err}`);
-        log("warn", "开始兜底回滚...");
+        const aborted = err instanceof backup.BackupAbortError;
+        log("error", aborted ? `升级已中止: ${err?.message || err}` : `升级失败: ${err?.message || err}`);
 
-        // 回滚代码：必须回到升级前的精确 commit（不是 master，也不是 before.tag）。
-        // 用 checkoutRef 而非 switchTo —— 回滚不应再 stash，否则升级残留改动会压栈。
-        const rollbackRef = before?.commit || before?.tag || "";
-        try {
-          if (rollbackRef) {
-            log("info", `回滚代码到升级前: ${before?.tag || "?"} (${rollbackRef.slice(0, 8)})`);
-            // 回滚需要 clean：清掉升级过程残留的未跟踪文件
-            await git.checkoutRef(s, rollbackRef, log, { clean: true });
-          } else {
-            log("warn", "未能获取升级前版本信息，跳过代码回滚");
-          }
-        } catch (rerr: any) {
-          log("error", `代码回滚失败: ${rerr?.message || rerr}`);
-        }
+        // ===== 阶段化回滚：只在该回滚的时候回滚 =====
+        // 备份/快照阶段代码从未被改动过，此时做任何 git 操作都是误伤：
+        // checkout --force 会丢弃用户工作区改动，clean -fd 会删除未跟踪文件。
+        // 因此这两个阶段直接跳过 git 回滚，只清理备份半成品。
+        if (stage === "switch" || stage === "deps") {
+          // 代码已被改动，必须回滚
+          log("warn", "开始兜底回滚...");
 
-        // 还原文件：独立于上面的 try，确保即使 git 回滚失败也仍尝试文件还原。
-        // 关键：只还原「本次」创建的备份（backupId）。此前这里读 manifests[0]，
-        // 一旦步骤1备份自身失败（backupId 为空）却存在旧备份，就会把旧备份覆盖回去，
-        // 造成数据损坏。
-        if (backupId) {
+          // 回滚代码：必须回到升级前的精确 commit（不是 master，也不是 before.tag）。
+          // 用 checkoutRef 而非 switchTo —— 回滚不应再 stash，否则升级残留改动会压栈。
+          //
+          // 【为什么不再用 clean:true】
+          // clean -fd 会删掉所有未跟踪文件，其中可能包含用户自己放置的内容
+          // （自写节点脚本、配置等），无法区分「升级残留」与「用户文件」。
+          // 权衡后选择保留：checkout 本身就会删除「当前 HEAD 跟踪、目标 commit
+          // 不存在」的文件，残留的少量未跟踪文件不会导致 ComfyUI 起不来，
+          // 而误删用户文件是不可逆的。
+          const rollbackRef = before?.commit || before?.tag || "";
           try {
-            log("info", `还原本次备份: ${backupId}`);
-            await backup.restoreBackup(s, backupId, log);
-            log("warn", "已回滚到升级前状态");
+            if (rollbackRef) {
+              // 回滚前先把工作区残留改动压栈保护：checkout --force 会丢弃一切改动，
+              // 若升级在 switchTo 的 stash 之前就失败，用户改动此刻仍在工作区，
+              // 直接回滚 = 永久丢失。压栈后即使 pop 失败，改动也还安全地留在 stash 里。
+              const stashedNow = await git.stashPush(s, log, "comfyupdater: rollback-protect");
+              if (stashedNow) {
+                log("info", "回滚前已把工作区残留改动存入 stash 保护");
+              }
+
+              log("info", `回滚代码到升级前: ${before?.tag || "?"} (${rollbackRef.slice(0, 8)})`);
+              await git.checkoutRef(s, rollbackRef, log, { clean: false });
+
+              // 回滚完成，把刚才保护的改动还回去（升级前的原始改动）。
+              // 失败不阻断：改动仍在 stash 中，不会丢。
+              if (stashedNow) {
+                if (await git.stashPop(s, log)) {
+                  log("info", "已将工作区改动恢复回原位");
+                } else {
+                  const n = await git.stashCount(s);
+                  log(
+                    "warn",
+                    `工作区改动自动恢复失败（可能存在冲突），改动仍安全保存在 stash 中。\n` +
+                      `  stash 栈现有 ${n} 条，可手动执行：git stash list / git stash pop`
+                  );
+                }
+              }
+            } else {
+              log("warn", "未能获取升级前版本信息，跳过代码回滚");
+            }
           } catch (rerr: any) {
-            log("error", `备份还原失败: ${rerr?.message || rerr}`);
+            log("error", `代码回滚失败: ${rerr?.message || rerr}`);
+          }
+
+          // 还原文件：独立于上面的 try，确保即使 git 回滚失败也仍尝试文件还原。
+          // 关键：只还原「本次」创建的备份（backupId）。此前这里读 manifests[0]，
+          // 一旦步骤1备份自身失败（backupId 为空）却存在旧备份，就会把旧备份覆盖回去，
+          // 造成数据损坏。
+          let restoredFiles = false;
+          if (backupId) {
+            try {
+              log("info", `还原本次备份: ${backupId}`);
+              await backup.restoreBackup(s, backupId, log);
+              restoredFiles = true;
+              log("warn", "已回滚到升级前状态");
+            } catch (rerr: any) {
+              log("error", `备份还原失败: ${rerr?.message || rerr}`);
+            }
+          } else {
+            log("warn", "本次未创建成功任何备份，无法还原文件");
+          }
+
+          // ===== 依赖环境还原（轻量模式的缺口）=====
+          // 整目录备份已包含 python_embeded，restoreBackup 会把依赖一并还原。
+          // 轻量模式没有文件备份，若升级在"装依赖"阶段中断，python 环境会停在
+          // 装了一半的状态 —— 步骤2 存过 pip freeze 快照，这里必须用它回装，
+          // 否则"还原到升级前"就只对代码成立，依赖环境仍是坏的。
+          if (!opts.fullBackup && opts.withDeps) {
+            const snap = join(backup.backupRoot(s.rootDir), "_last_freeze.txt");
+            if (restoredFiles) {
+              log("info", "依赖环境已随整目录备份还原，跳过 pip 快照回装");
+            } else if (existsSync(snap)) {
+              log("info", "轻量模式：按升级前的 pip 快照回装依赖，还原 Python 环境...");
+              try {
+                await pip.installSnapshot(s, snap, log);
+                log("info", "依赖环境已还原到升级前");
+              } catch (rerr: any) {
+                log(
+                  "error",
+                  `依赖回装失败: ${rerr?.message || rerr}\n` +
+                    `  可手动执行：python_embeded\\python.exe -m pip install -r ${snap}`
+                );
+              }
+            } else {
+              log("warn", `未找到升级前的 pip 快照（${snap}），Python 依赖无法自动还原`);
+            }
           }
         } else {
-          log("warn", "本次未创建成功任何备份，无法还原文件");
+          // pre / backup 阶段：代码从未被改动，无需 git 回滚。
+          // 注意：备份半成品目录已由 backup.ts 的 cleanupActiveBackup() 删除，
+          // 这里「不做 git 操作」指的是不动你的工作区代码，不是不清文件。
+          log("info", "中断发生在代码改动之前 —— 备份半成品已清理");
+          log("info", "未对工作区执行任何 git 操作，你的代码与改动保持原样");
+          if (backupId) {
+            log("info", `备份清单中的 ${backupId} 为轻量登记记录（无文件），可忽略或在备份页删除`);
+          }
         }
 
         invalidateDetectCache();
         return { success: false, message: err?.message || "升级失败" };
       } finally {
+        // 走到这里说明本次升级已有明确结论（成功 / 失败已处理 / 中止已清理），
+        // 清除进度文件，避免下次启动误判为「崩溃未完成」。
+        clearPendingUpdate(s.rootDir);
         updateController = null;
         endOp();
         clearChannel("update");
@@ -526,6 +652,89 @@ export function registerHandlers(): void {
     updateController?.abort();
     return { success: true };
   });
+
+  // 检查上次是否有未走完的升级（崩溃 / 进程被杀导致 catch 未执行）
+  ipcMain.handle("getPendingUpdate", () => readPendingUpdate(currentSettings.rootDir));
+
+  // 把环境恢复到上次未完成升级之前的状态。
+  // 仅在 phase 已越过备份阶段时才需要动代码；备份阶段崩溃等价于什么都没发生。
+  ipcMain.handle(
+    "recoverPendingUpdate",
+    async (): Promise<{ success: boolean; message: string; skipped?: boolean }> => {
+      const log = makeLogger("update");
+      const s = currentSettings;
+      const pending = readPendingUpdate(s.rootDir);
+      if (!pending) {
+        return { success: true, message: "没有待恢复的升级", skipped: true };
+      }
+      try {
+        if (pending.phase === "backup") {
+          // 代码没动过，只需清掉可能残留的备份半成品与标记文件
+          log("info", "上次升级中断在备份阶段，代码未改动 —— 仅清理残留");
+          clearPendingUpdate(s.rootDir);
+          return { success: true, message: "上次升级中断在备份阶段，环境未受影响", skipped: true };
+        }
+
+        log("warn", `检测到上次升级未完成（阶段: ${pending.phase}），开始恢复到升级前环境...`);
+        const ref = pending.beforeCommit;
+        if (ref && /^[0-9a-f]{40}$/i.test(ref)) {
+          // 与 update 回滚一致：先 stash 保护，再 checkout，最后尝试恢复
+          const stashedNow = await git.stashPush(s, log, "comfyupdater: crash-recover-protect");
+          if (stashedNow) log("info", "回滚前已把工作区残留改动存入 stash 保护");
+
+          log("info", `回滚代码到 ${pending.beforeTag || "?"} (${ref.slice(0, 8)})`);
+          // 不用 clean：避免误删用户未跟踪文件，详见 update 回滚处说明
+          await git.checkoutRef(s, ref, log, { clean: false });
+
+          if (stashedNow) {
+            if (await git.stashPop(s, log)) {
+              log("info", "已将工作区改动恢复回原位");
+            } else {
+              const n = await git.stashCount(s);
+              log("warn", `工作区改动自动恢复失败，改动仍安全保存在 stash 中（现有 ${n} 条），可手动 git stash pop`);
+            }
+          }
+        } else {
+          log("warn", "上次升级未记录有效 commit，跳过代码回滚");
+        }
+
+        let restoredFiles = false;
+        if (pending.backupId) {
+          try {
+            log("info", `还原上次升级的备份: ${pending.backupId}`);
+            await backup.restoreBackup(s, pending.backupId, log);
+            restoredFiles = true;
+          } catch (rerr: any) {
+            log("error", `备份还原失败: ${rerr?.message || rerr}`);
+          }
+        }
+
+        // 轻量模式且未还原出文件时，用 pip 快照把 Python 环境拉回升级前
+        if (!restoredFiles) {
+          const snap = join(backup.backupRoot(s.rootDir), "_last_freeze.txt");
+          if (existsSync(snap)) {
+            log("info", "按升级前的 pip 快照回装依赖，还原 Python 环境...");
+            try {
+              await pip.installSnapshot(s, snap, log);
+              log("info", "依赖环境已还原到升级前");
+            } catch (rerr: any) {
+              log("error", `依赖回装失败: ${rerr?.message || rerr}`);
+            }
+          }
+        }
+
+        clearPendingUpdate(s.rootDir);
+        invalidateDetectCache();
+        log("info", "已恢复到升级前的环境");
+        return { success: true, message: "已恢复到升级前的环境" };
+      } catch (err: any) {
+        log("error", `恢复失败: ${err?.message || err}`);
+        return { success: false, message: err?.message || "恢复失败" };
+      } finally {
+        clearChannel("update");
+      }
+    }
+  );
 
   // 备份列表
   ipcMain.handle("listBackups", (): BackupManifest[] => {

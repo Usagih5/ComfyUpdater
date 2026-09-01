@@ -27,6 +27,10 @@ const api = {
   initGitRepo: () => ipcRenderer.invoke("initGitRepo"),
   cancelBackup: () => ipcRenderer.invoke("cancelBackup"),
 
+  // 上次未走完的升级（崩溃 / 进程被杀时 catch 未执行，需启动后恢复）
+  getPendingUpdate: () => ipcRenderer.invoke("getPendingUpdate"),
+  recoverPendingUpdate: () => ipcRenderer.invoke("recoverPendingUpdate"),
+
   // 流式日志订阅
   subscribeLogs: (channelId: string, cb: (level: string, text: string) => void) => {
     const listener = (_e: IpcRendererEvent, payload: { level: string; text: string }) => {

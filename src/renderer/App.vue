@@ -2,7 +2,7 @@
 import { onMounted, ref, watch, nextTick } from "vue";
 import type { Ref } from "vue";
 import { store } from "./store";
-import { invoke } from "./composables/useApi";
+import { invoke, subscribeLogs } from "./composables/useApi";
 import StatusBar from "./components/StatusBar.vue";
 import Dashboard from "./pages/Dashboard.vue";
 import Versions from "./pages/Versions.vue";
@@ -132,6 +132,11 @@ onMounted(async () => {
   } catch {
     /* 忽略 */
   }
+
+  // 崩溃恢复：上次升级若没走完（崩溃 / 进程被杀），catch 不会执行，
+  // 环境会停在半途。这里启动即检测，主动把环境恢复到升级前。
+  checkPendingUpdate();
+
   // 启动"检测中"→淡入过渡（最低 500ms 占位时间，避免 IPC 缓存导致"突然跳出来"）
   setReadyWithMinDelay();
   await refresh();
@@ -140,6 +145,64 @@ onMounted(async () => {
   // 数据到达后布局可能微调（如 StatusBar 高度变化），再补一次定位
   nextTick(() => updateIndicator(true));
 });
+
+// 检测上次是否有未走完的升级，有则询问用户是否恢复到升级前环境。
+// 备份阶段中断无需处理（代码没动），其余阶段必须回滚，否则环境停在半途。
+async function checkPendingUpdate() {
+  let pending: any = null;
+  try {
+    pending = await invoke("getPendingUpdate");
+  } catch {
+    return; // API 不可用（旧主进程）时静默跳过，不影响正常使用
+  }
+  if (!pending) return;
+
+  const phaseText =
+    pending.phase === "backup" ? "备份阶段" : pending.phase === "switch" ? "切换版本阶段" : "更新依赖阶段";
+  const when = pending.startedAt ? new Date(pending.startedAt).toLocaleString("zh-CN", { hour12: false }) : "未知时间";
+  const target = pending.target ? ` → ${pending.target}` : "";
+
+  const ok = confirm(
+    `检测到上次升级没有正常结束\n\n` +
+      `开始时间：${when}\n` +
+      `中断阶段：${phaseText}\n` +
+      `目标版本：${pending.beforeTag || "?"}${target}\n\n` +
+      `这通常是应用崩溃或被强制关闭导致的。\n\n` +
+      `点击「确定」将环境恢复到升级前的状态；\n` +
+      `点击「取消」保持现状（若已切换过版本，环境可能处于中间态）。`
+  );
+  if (!ok) {
+    store.pushLog({
+      time: "",
+      level: "warn",
+      text: `检测到上次升级未完成（${phaseText}），你选择保持现状。如环境异常，可在版本页重新执行升级或到备份页还原。`,
+    });
+    return;
+  }
+
+  store.pushLog({ time: "", level: "info", text: `>>> 恢复上次未完成的升级（${phaseText}）...` });
+  store.resetProgress();
+  const unsub = subscribeLogs("update", (_, raw) => {
+    try {
+      const e = JSON.parse(raw);
+      store.pushLog({ time: e.time, level: e.level, text: e.text });
+    } catch {}
+  });
+  try {
+    const res = await invoke("recoverPendingUpdate");
+    store.pushLog({
+      time: "",
+      level: res.success ? "info" : "error",
+      text: res.message,
+    });
+    await refresh();
+  } catch (e: any) {
+    store.pushLog({ time: "", level: "error", text: `恢复失败: ${e?.message || e}` });
+  } finally {
+    store.finishProgress();
+    unsub();
+  }
+}
 
 async function refresh() {
   try {
