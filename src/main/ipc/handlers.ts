@@ -769,19 +769,6 @@ export function registerHandlers(): void {
     return { ok: true, killed: r.killed };
   });
 
-  // 停止 ComfyUI
-  ipcMain.handle("stopComfyUI", async () => {
-    const log = makeLogger("launch");
-    log("info", "正在停止 ComfyUI ...");
-    const r = await system.closeComfyUIProcesses(currentSettings.rootDir);
-    if (!r.ok) {
-      log("error", `停止失败: ${r.error || "未知原因"}`);
-      return { ok: false, error: r.error };
-    }
-    log("info", `已停止 ComfyUI（${r.killed} 个进程）`);
-    return { ok: true, killed: r.killed };
-  });
-
   // 窗口控制（无边框窗口需要自建标题栏按钮）
   ipcMain.handle(
     "windowControl",
