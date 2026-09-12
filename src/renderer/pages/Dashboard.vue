@@ -14,15 +14,33 @@ function updateTime() {
 
 defineProps<{ refresh: () => void }>();
 
-async function launchGPU() {
-  const r = await invoke("launch", "gpu") as any;
-  if (r?.ok) store.comfyRunning = true;
+const launching = ref(false);
+const launchMessage = ref("尚未验证服务就绪");
+async function launchMode(mode: "gpu" | "cpu") {
+  if (launching.value) return;
+  launching.value = true;
+  try {
+    const r = await invoke("launch", mode);
+    if (!r?.ok) throw new Error(r?.error || "启动失败");
+    launchMessage.value = "命令已发送，等待默认端口 8188 服务就绪（最多 60 秒）";
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      const state = await invoke("getLaunchState");
+      if (state.ready) { store.comfyRunning = true; launchMessage.value = "服务已就绪（受管子进程与 HTTP 已验证）"; return; }
+      if (state.running === false) throw new Error(state.error || `受管进程已退出（${state.exitCode ?? '未知退出码'}），请查看启动面板日志`);
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+    throw new Error("就绪验证超时；请查看启动面板的受管进程日志。未自动终止进程。");
+  } catch (e: any) {
+    store.comfyRunning = false;
+    launchMessage.value = e.message || String(e);
+    store.pushLog({ time: "", level: "error", text: launchMessage.value });
+  } finally { launching.value = false; }
 }
-async function launchCPU() {
-  const r = await invoke("launch", "cpu") as any;
-  if (r?.ok) store.comfyRunning = true;
-}
+async function launchGPU() { await launchMode("gpu"); }
+async function launchCPU() { await launchMode("cpu"); }
 async function stopComfyUI() {
+  if (!confirm("终止本应用持有的 ComfyUI 子进程；不会枚举或终止其他 Python。未保存任务可能丢失。确认继续？")) return;
   const r = await invoke("stopComfyUI") as any;
   if (r?.ok) store.comfyRunning = false;
 }
@@ -34,6 +52,13 @@ async function loadSystemInfo() {
   isDim.value = true;
   try {
     store.systemInfo = await invoke("getSystemInfo");
+    if (!launching.value) {
+      try {
+        const state = await invoke("getLaunchState");
+        store.comfyRunning = state.ready;
+        launchMessage.value = state.ready ? "服务已就绪（进程归属与 HTTP 已验证）" : state.running ? "Python 进程存在，服务尚未确认就绪；请查看控制台" : "服务未就绪 / 已退出";
+      } catch { store.comfyRunning = false; launchMessage.value = "服务状态未知，无法验证进程或端口归属"; }
+    }
   } catch {
     // 出错时若已有旧数据则保留展示，否则仍显示检测中
   } finally {
@@ -147,6 +172,7 @@ onActivated(replayDashStagger);
 </script>
 
 <template>
+  <p class="text-sm text-paper-dim px-4" role="status">{{ launchMessage }}</p>
   <div class="py-6 h-full w-full max-w-6xl mx-auto flex flex-col gap-5">
     <!-- Hero 大卡（floria 原版 H1 模式：tracking-tighter leading-[0.9] + white/70 italic 点缀
          + accent/5 blur-[120px] 背景光晕 + 按钮三变体） -->

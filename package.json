@@ -5,6 +5,12 @@
   "main": "dist-main/main/index.js",
   "type": "module",
   "scripts": {
+    "acceptance:isolated": "node scripts/isolated-acceptance.mjs",
+    "acceptance:smoke": "node scripts/isolated-acceptance.mjs --smoke",
+    "test:runtime": "node --import tsx --test tests/runtime.test.mjs",
+    "test:transaction": "node --import tsx --test tests/directory-transaction.test.mjs",
+    "test:safe": "npm run build:main && npm run test:transaction && npm run test:runtime && node tests/backup-safety.test.mjs && node tests/m0-recovery.test.mjs && node tests/ipc-process-safety.test.mjs && node tests/settings-renderer-safety.test.mjs && npm run test:isolation && node tests/node-management.test.mjs && node tests/resource-policy.test.mjs && node --import tsx --test tests/workspaces-models.test.mjs tests/beta-integration.test.mjs tests/joint-snapshot-import.test.mjs",
+    "test:isolation": "node --import tsx --test tests/isolation.test.mjs",
     "dev:renderer": "vite",
     "dev:main": "node scripts/dev-main.mjs",
     "dev": "concurrently -k \"vite\" \"npm run dev:main\"",
@@ -12,7 +18,8 @@
     "build:main": "node -e \"require('fs').rmSync('dist-main',{recursive:true,force:true})\" && tsc -p tsconfig.preload.json && tsc -p tsconfig.node.json",
     "build": "npm run build:renderer && npm run build:main",
     "dist": "npm run build && electron-builder",
-    "test": "npm run build:main && node tests/core.test.mjs"
+    "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.preload.json --noEmit",
+    "test": "npm run build:main && node tests/core.test.mjs && node tests/recovery.test.mjs && node tests/backup-safety.test.mjs && node tests/m0-recovery.test.mjs && node tests/ipc-process-safety.test.mjs && node tests/settings-renderer-safety.test.mjs"
   },
   "dependencies": {
     "systeminformation": "^5.33.1",

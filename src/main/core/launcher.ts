@@ -1,5 +1,6 @@
 import { spawn } from "child_process";
 import { join } from "path";
+import { existsSync } from "fs";
 import { AppSettings } from "../../shared/types.js";
 import { LogFn } from "./env.js";
 
@@ -21,6 +22,9 @@ export function launch(
 ): Promise<{ ok: boolean; error?: string }> {
   const bat = mode === "gpu" ? "run_nvidia_gpu.bat" : "run_cpu.bat";
   const target = join(settings.rootDir, bat);
+  if (!existsSync(target) || !existsSync(join(settings.rootDir, "python_embeded", "python.exe"))) {
+    return Promise.resolve({ ok: false, error: "启动脚本或内嵌 Python 不存在" });
+  }
   onLog("info", `启动 ${bat} ...`);
 
   // spawn cmd.exe 让它去执行 wt.exe（cmd 能正确解析 App Execution Alias）

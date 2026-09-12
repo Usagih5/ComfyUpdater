@@ -135,6 +135,8 @@ function fmtTime(iso: string): string {
 
 async function restore(id: string) {
   if (busyId.value) return;
+  const selected = store.backups.find(b => b.id === id);
+  if (!confirm(selected?.type === "git-only" ? "此备份仅为代码回退点，不含 Python 依赖、插件或用户数据。确认还原代码？" : "还原代码与 Python 备份范围；插件、模型、输入输出和用户数据不在恢复保证内。确认继续？")) return;
   busyId.value = id;
   store.pushLog({ time: "", level: "info", text: `>>> 还原备份 ${id}` });
   store.resetProgress();
@@ -149,6 +151,7 @@ async function restore(id: string) {
   });
   try {
     const res = await invoke("restoreBackup", id);
+    store.showRecovery(res);
     store.pushLog({ time: "", level: res.success ? "info" : "error", text: res.message });
     await props.refresh();
   } catch (e: any) {

@@ -39,10 +39,11 @@ try {
   for (const n of ['fake-env.mjs','fakepython.cs']) fs.copyFileSync(join(project,'tests',n),join(tests,n));
   const { buildFakeEnv } = await import(pathToFileURL(join(tests,'fake-env.mjs')));
   const ctx = await buildFakeEnv(join(temp,'fixture'));
-  const { rootDir, repoDir, pyDir, backupsDir, hashes } = ctx;
+  const { rootDir, repoDir, pyDir, hashes } = ctx;
   const settings = { rootDir, proxyHost:'', proxyPort:'' };
   console.log(`RUNTIME node=${process.versions.node} electron=${process.versions.electron || 'none'}`);
   const backup = await import(pathToFileURL(join(dist,'main/core/backup.js')));
+  const backupsDir = backup.backupRoot(rootDir);
   const safety = await import(pathToFileURL(join(dist,'main/core/backupSafety.js')));
   const nativeFs = createRequire(import.meta.url)('node:fs');
   for (const name of ['models','output','input','custom_nodes','user']) {
@@ -161,9 +162,10 @@ try {
     await rejected('junction backup deletion rejected (lstat stub)',()=>backup.deleteBackup(rootDir,m.id));
   } finally { nativeFs.lstatSync = lstat; syncBuiltinESMExports(); }
   const mp = backup.manifestPath(rootDir), original = fs.readFileSync(mp);
-  const legacy = {...m}; delete legacy.type; fs.writeFileSync(mp,JSON.stringify([legacy]));
-  await backup.restoreBackup(settings,m.id,log);
-  check('legacy full archive supported',()=>assert.equal(fs.readFileSync(join(repoDir,'main.py'),'utf8'),'backup tracked local edit\n'));
+  const legacy = {...m}; for (const key of ['type','formatVersion','environmentId','sourceRoot','components','checksums']) delete legacy[key];
+  fs.writeFileSync(mp,JSON.stringify([legacy]));
+  await rejected('legacy archive requires explicit source confirmation',()=>backup.restoreBackup(settings,m.id,log));
+  check('legacy records remain readable',()=>assert.equal(backup.readManifests(rootDir)[0].id,m.id));
   fs.writeFileSync(mp,JSON.stringify([{...m,comfyuiCommit:'a'.repeat(40)}]));
   await rejected('unavailable commit rejected',()=>backup.restoreBackup(settings,m.id,log));
   fs.writeFileSync(mp,original);

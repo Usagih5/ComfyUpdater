@@ -9,6 +9,7 @@ import Versions from "./pages/Versions.vue";
 import Backups from "./pages/Backups.vue";
 import Settings from "./pages/Settings.vue";
 import Help from "./pages/Help.vue";
+import Management from './pages/Management.vue';
 import {
   LayoutGrid,
   GitBranch,
@@ -24,6 +25,7 @@ import {
 } from "lucide-vue-next";
 
 // 顶部导航滑动指示器（tab 同款：translateX + width 平滑滑动 + 轻微水平拉伸回弹）
+const acceptance = ref({ enabled: false, root: "" });
 const navRef: Ref<HTMLElement | null> = ref(null);
 const indicatorLeft = ref(0);
 const indicatorWidth = ref(0);
@@ -54,6 +56,7 @@ const nav = [
   { id: "dashboard", label: "概览", icon: LayoutGrid },
   { id: "versions", label: "版本", icon: GitBranch },
   { id: "backups", label: "备份", icon: Archive },
+  { id: 'management', label: '管理中心', icon: LayoutGrid },
   { id: "settings", label: "设置", icon: Cog },
   { id: "help", label: "说明", icon: BookOpen },
 ] as const;
@@ -127,6 +130,7 @@ onMounted(async () => {
   window.addEventListener("resize", () => updateIndicator(true));
 
   try {
+    acceptance.value = await invoke("getAcceptanceMode");
     const s = await invoke("getSettings");
     if (s) store.settings = s;
   } catch {
@@ -148,6 +152,13 @@ onMounted(async () => {
 
 // 检测上次是否有未走完的升级，有则询问用户是否恢复到升级前环境。
 // 备份阶段中断无需处理（代码没动），其余阶段必须回滚，否则环境停在半途。
+const pendingTask = ref<any>(null);
+async function abandonPending() {
+  try { const r = await invoke("abandonPendingUpdate"); store.pushLog({ time: "", level: "warn", text: r.message }); pendingTask.value = await invoke("getPendingUpdate"); }
+  catch (e: any) { store.pushLog({ time: "", level: "error", text: e.message }); }
+}
+const componentLabels: Record<string, string> = { code: "代码", python: "Python", plugins: "插件", config: "配置" };
+const resultLabels: Record<string, string> = { ok: "已恢复", failed: "失败", skipped: "未恢复 / 不在范围", "best-effort": "尽力回装（不删除新增包，不保证精确复原）" };
 async function checkPendingUpdate() {
   let pending: any = null;
   try {
@@ -155,7 +166,13 @@ async function checkPendingUpdate() {
   } catch {
     return; // API 不可用（旧主进程）时静默跳过，不影响正常使用
   }
+  pendingTask.value = pending;
   if (!pending) return;
+  store.showRecovery(pending.result);
+  if (pending.status === "corrupt") {
+    store.pushLog({ time: "", level: "error", text: pending.error });
+    return;
+  }
 
   const phaseText =
     pending.phase === "backup" ? "备份阶段" : pending.phase === "switch" ? "切换版本阶段" : "更新依赖阶段";
@@ -175,7 +192,7 @@ async function checkPendingUpdate() {
     store.pushLog({
       time: "",
       level: "warn",
-      text: `检测到上次升级未完成（${phaseText}），你选择保持现状。如环境异常，可在版本页重新执行升级或到备份页还原。`,
+      text: `检测到上次升级未完成（${phaseText}），你选择保持现状。任务继续保留，请使用待恢复横幅重试或明确放弃；其他变更保持阻断。`,
     });
     return;
   }
@@ -190,6 +207,8 @@ async function checkPendingUpdate() {
   });
   try {
     const res = await invoke("recoverPendingUpdate");
+    store.showRecovery(res);
+    pendingTask.value = await invoke("getPendingUpdate");
     store.pushLog({
       time: "",
       level: res.success ? "info" : "error",
@@ -213,6 +232,7 @@ async function refresh() {
       invoke("listBackups"),
       invoke("getSystemInfo"),
     ]);
+    pendingTask.value = await invoke("getPendingUpdate");
     store.status = status;
     store.detect = detect;
     store.backups = backups;
@@ -466,19 +486,35 @@ watch(
       </div>
     </Transition>
 
+    <section class="mx-auto max-w-6xl px-4 text-sm" v-if="pendingTask || store.recoveryResult">
+      <div v-if="pendingTask" role="alert">
+        <p>待恢复任务：{{ pendingTask.status === 'corrupt' ? pendingTask.error : '环境可能处于中间态，新的环境变更已阻断。' }}</p>
+        <p>中断目录替换不能自动续接时，请保留 .comfyup-restore-* 目录与记录，人工检查；不要删除后盲目重试。</p>
+        <button :disabled="store.operationActive || pendingTask.status === 'corrupt'" @click="checkPendingUpdate">重试恢复</button>
+        <button :disabled="store.operationActive || pendingTask.status === 'corrupt'" @click="abandonPending">明确放弃（需确认，保留记录）</button>
+        <button @click="store.currentPage = 'dashboard'">查看日志</button>
+      </div>
+      <div v-if="store.recoveryResult" role="status">
+        <p>{{ store.recoveryResult.message }}</p>
+        <span v-for="(label, key) in componentLabels" :key="key" class="mr-4">{{ label }}：{{ resultLabels[store.recoveryResult[key]] || '未知' }}</span>
+      </div>
+    </section>
+    <div v-if="acceptance.enabled" role="alert" style="background:#facc15;color:#111;padding:10px 20px;font-weight:700;z-index:50;overflow-wrap:anywhere">
+      隔离验收 / TEST MODE — 安全 fixture，非真实环境；仅允许本次临时 fixture 的管理操作；真实网络、进程执行及用户环境访问已禁用<br>
+      <small>{{ acceptance.root }}</small>
+    </div>
     <!-- StatusBar（细线，非粘性大栏） -->
     <StatusBar />
 
     <!-- 内容区：KeepAlive 缓存页面 + out-in 衔接过渡（快速点击不卡顿、切换有滑入感） -->
     <main class="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 pb-10">
       <KeepAlive>
-        <Transition name="page" mode="out-in">
           <Dashboard v-if="store.currentPage === 'dashboard'" :refresh="refresh" />
           <Versions v-else-if="store.currentPage === 'versions'" :key="'versions'" :refresh="refresh" />
           <Backups v-else-if="store.currentPage === 'backups'" :refresh="refresh" />
           <Settings v-else-if="store.currentPage === 'settings'" :refresh="refresh" />
           <Help v-else-if="store.currentPage === 'help'" />
-        </Transition>
+          <Management v-else-if="store.currentPage === 'management'" />
       </KeepAlive>
     </main>
   </div>

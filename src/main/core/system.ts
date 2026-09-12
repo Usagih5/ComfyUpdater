@@ -72,6 +72,26 @@ export async function isComfyUIRunning(
   }
 }
 
+// Default portable endpoint only: a responding foreign service is never readiness.
+export async function getComfyUIServiceState(rootDir: string): Promise<{ running: boolean; ready: boolean; portOccupied: boolean }> {
+  const processes = await isComfyUIRunning(rootDir);
+  const script = "$ErrorActionPreference='Stop'; Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -eq 8188 | Select-Object -ExpandProperty OwningProcess";
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  const { stdout } = await execAsync(`powershell -NoProfile -EncodedCommand ${encoded}`, { encoding: "utf8", windowsHide: true, timeout: 10000 });
+  const owners = String(stdout).trim().split(/\s+/).filter(Boolean).map(Number);
+  if (owners.some(p => !Number.isSafeInteger(p) || p <= 0)) throw new Error("无法确认端口归属");
+  const owned = owners.length > 0 && owners.every(p => processes.pids.includes(p));
+  let ready = false;
+  if (owned) {
+    try {
+      const response = await fetch("http://127.0.0.1:8188/queue", { signal: AbortSignal.timeout(2000), redirect: "error" });
+      const body = await response.json() as any;
+      ready = response.ok && Array.isArray(body.queue_running) && Array.isArray(body.queue_pending);
+    } catch { /* A listener is not necessarily a ready ComfyUI service. */ }
+  }
+  return { running: processes.running, ready, portOccupied: owners.length > 0 };
+}
+
 // 给可能慢的外部命令加硬超时，避免阻塞首屏（wmic/nvidia-smi 在某些机器上 3~6s 才返回）
 function execWithTimeout(cmd: string, ms: number): Promise<string> {
   return new Promise((resolve) => {

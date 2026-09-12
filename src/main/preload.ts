@@ -1,6 +1,16 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent } from "electron";
 
+const namespace = (name: string, methods: readonly string[]) => Object.fromEntries(methods.map(method => [method, (...args: unknown[]) => ipcRenderer.invoke('beta', name, method, JSON.parse(JSON.stringify(args)))]));
 const api = {
+  nodes: namespace('nodes', ['list','preview','apply','records','pending','restore','jointMetadata','notes','setNote','openDirectory','jointPreflight']),
+  workflows: namespace('workflows', ['analyze','installBatch','batchState','cancelBatch']),
+  workspaces: namespace('workspaces', ['list','register','previewSwitch','switchTo','relocate','previewClone','clone']),
+  models: namespace('models', ['scan','metadata','hash','notes','setNote','previewTrash','trash','openDirectory']),
+  modelPaths: namespace('modelPaths', ['preview','exportConfig','activate','deactivate']),
+  resources: namespace('resources', ['load','search','refresh','components','getMirror','saveMirror']),
+  snapshots: namespace('snapshots',['create','restore','recover','list','records','pending','verify','importBackup','listImports']),
+  integration: namespace('integration', ['state']),
+  getAcceptanceMode: (): Promise<{ enabled: boolean; root: string }> => ipcRenderer.invoke("getAcceptanceMode"),
   setSettings: (s: any) => ipcRenderer.invoke("setSettings", s),
   getSettings: () => ipcRenderer.invoke("getSettings"),
   detect: () => ipcRenderer.invoke("detect"),
@@ -20,6 +30,14 @@ const api = {
   // 立即检查数据目录保护状态（用户手动触发，跳过缓存）
   checkProtection: () => ipcRenderer.invoke("checkProtection"),
   launch: (mode: "gpu" | "cpu") => ipcRenderer.invoke("launch", mode),
+  getLaunchState: () => ipcRenderer.invoke("getLaunchState"),
+  getLaunchProfiles: () => ipcRenderer.invoke("getLaunchProfiles"),
+  changeLaunchProfile: (action: string, value: any) => ipcRenderer.invoke("changeLaunchProfile", action, value),
+  launchProfile: (id: string) => ipcRenderer.invoke("launchProfile", id),
+  runtimeState: () => ipcRenderer.invoke("runtimeState"),
+  runtimeStop: () => ipcRenderer.invoke("runtimeStop"),
+  healthReport: () => ipcRenderer.invoke("healthReport"),
+  abandonPendingUpdate: () => ipcRenderer.invoke("abandonPendingUpdate"),
   stopComfyUI: () => ipcRenderer.invoke("stopComfyUI"),
   windowControl: (action: "minimize" | "maximize" | "close") =>
     ipcRenderer.invoke("windowControl", action),

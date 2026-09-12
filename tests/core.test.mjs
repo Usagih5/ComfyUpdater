@@ -16,12 +16,13 @@ const baseDir = join(TESTS, ".tmp");
 const ctx = await buildFakeEnv(baseDir);
 process.on("exit", () => { try { rmSync(baseDir, { recursive: true, force: true }); } catch { /* ignore */ } });
 
-const { rootDir, repoDir, pyDir, backupsDir, hashes } = ctx;
+const { rootDir, repoDir, pyDir, hashes } = ctx;
 const settings = { rootDir, proxyHost: "", proxyPort: "", windowWidth: 100, windowHeight: 100 };
 
 const core = join(PROJ, "dist-main", "main", "core");
 const { detect, checkDataDirProtection } = await import(pathToFileURL(join(core, "detector.js")).href);
 const backup = await import(pathToFileURL(join(core, "backup.js")).href);
+const backupsDir = backup.backupRoot(rootDir);
 const git = await import(pathToFileURL(join(core, "git.js")).href);
 const pip = await import(pathToFileURL(join(core, "pip.js")).href);
 const system = await import(pathToFileURL(join(core, "system.js")).href);

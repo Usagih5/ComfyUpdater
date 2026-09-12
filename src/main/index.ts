@@ -1,8 +1,12 @@
-import { app, BrowserWindow, dialog, screen } from "electron";
+import { app, BrowserWindow, dialog, screen, ipcMain } from "electron";
 import { join } from "path";
 import { fileURLToPath } from "url";
-import { registerHandlers, isOperationInProgress } from "./ipc/handlers.js";
-import { loadSettings } from "./core/settings.js";
+// Decide BEFORE importing handlers: production handlers read settings at module scope.
+const isolatedRequested = process.argv.includes("--isolated-acceptance") || !!process.env.COMFYUP_ACCEPTANCE_ROOT;
+const isolation = isolatedRequested ? (await import("./isolated.js")).configureIsolation() : null;
+const production = isolation ? null : await import("./ipc/handlers.js");
+const isOperationInProgress = () => production?.isOperationInProgress() ?? false;
+const initialSettings = isolation ? isolation.settings : (await import("./core/settings.js")).loadSettings();
 
 // ESM 下无 __dirname，由 import.meta.url 推导
 const __filename = fileURLToPath(import.meta.url);
@@ -22,7 +26,7 @@ if (!gotLock) {
 }
 
 let mainWindow: BrowserWindow | null = null;
-let appSettings = loadSettings();
+let appSettings = initialSettings;
 // 「强制退出」标记：用户在操作进行中确认过强制关闭后，放行下一次 close
 let forceClose = false;
 
@@ -40,12 +44,13 @@ function createWindow(): void {
     frame: false,
     titleBarStyle: "hidden",
     webPreferences: {
-      preload: join(__dirname, "preload.js"),
+      preload: join(__dirname, isolation ? "preload.cjs" : "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
   (globalThis as any).__mainWindow = mainWindow;
+  isolation?.window(mainWindow);
 
   // 升级/备份/还原进行中时拦截关闭：中途杀掉主进程会让 git/7z 半途而废，
   // 轻则半成品备份，重则 git 停在切换中途。先确认再放行。
@@ -73,7 +78,7 @@ function createWindow(): void {
   });
 
   // 开发模式走 vite dev server，否则加载打包产物
-  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const devUrl = isolation ? undefined : process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
     mainWindow.loadURL(devUrl);
     mainWindow.webContents.openDevTools({ mode: "detach" });
@@ -86,8 +91,25 @@ function createWindow(): void {
   });
 }
 
-app.whenReady().then(() => {
-  registerHandlers();
+app.whenReady().then(async () => {
+  if (isolation) isolation.register();
+  else {
+    production!.registerHandlers();
+    const runtime = await import("./ipc/runtimeHandlers.js");
+    production!.setRuntimeActivity(() => runtime.managedRuntime.hasRunning());
+    const beta = (await import('./ipc/betaHandlers.js')).registerBetaHandlers();
+    runtime.registerRuntimeHandlers(production!.runtimeRoot, production!.runtimeGuard, production!.withEnvironmentExclusive, beta.launchArgs);
+    for (const name of ["launch", "stopComfyUI", "getLaunchState"]) ipcMain.removeHandler(name);
+    ipcMain.handle("launch", async (_e, mode) => production!.withEnvironmentExclusive(async () => {
+      if (mode !== "gpu" && mode !== "cpu") throw new Error("无效启动模式");
+      const root = production!.runtimeRoot();
+      const { environmentKey } = await import("./core/launchProfiles.js");
+      return runtime.managedRuntime.launch(root, { id: mode, environmentId: environmentKey(root), name: mode, mode, port: 8188, extraArgs: [], managedArgs: await beta.launchArgs(root) });
+    }));
+    ipcMain.handle("stopComfyUI", () => runtime.managedRuntime.stop(production!.runtimeRoot()));
+    ipcMain.handle("getLaunchState", () => runtime.managedRuntime.state(production!.runtimeRoot()));
+    ipcMain.handle("getAcceptanceMode", () => ({ enabled: false, root: "" }));
+  }
   createWindow();
 
   app.on("activate", () => {

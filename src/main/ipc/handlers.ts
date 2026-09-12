@@ -10,8 +10,10 @@ import * as launcher from "../core/launcher.js";
 import * as settings from "../core/settings.js";
 import * as finder from "../core/finder.js";
 import * as system from "../core/system.js";
+import { recoverOperation } from "../core/recovery.js";
 import { LogFn } from "../core/env.js";
 import {
+  abandonPendingUpdate,
   readPendingUpdate,
   writePendingUpdate,
   clearPendingUpdate,
@@ -25,8 +27,33 @@ let updateController: AbortController | null = null;
 
 // 操作进行中计数：升级/备份/还原/初始化仓库期间 >0。
 // 供主窗口关闭拦截使用（index.ts）——中途杀掉主进程会让 git/7z 半途而废。
+let runtimeActive: () => boolean = () => false;
+export function setRuntimeActivity(check: () => boolean): void { runtimeActive = check; }
 let busyOps = 0;
+let integrationPending: () => Promise<boolean> = async () => false;
+let inventoryRecorder: ((root:string)=>Promise<{directory:string;finish(outcome:string):Promise<{directory:string;changes:number}>}>) | undefined;
+export function setUpdateInventoryRecorder(recorder: NonNullable<typeof inventoryRecorder>) { inventoryRecorder=recorder; }
+export function setIntegrationPending(check: () => Promise<boolean>) { integrationPending = check; }
+export async function withEnvironmentExclusive<T>(work: () => Promise<T>, recovery = false): Promise<T> {
+  beginOp();
+  try {
+    if (readPendingUpdate(currentSettings.rootDir)) throw new Error('请先处理本体待恢复任务');
+    if (!recovery && await integrationPending()) throw new Error('请先处理节点待恢复任务');
+    return await work();
+  } finally { endOp(); }
+}
+export async function setIntegrationRoot(root: string): Promise<void> {
+  const next = settings.normalizeSettings({ ...currentSettings, rootDir: root });
+  settings.saveSettings(next); currentSettings = next; invalidateDetectCache();
+  logSubscribers.clear(); progressSubscribers.clear();
+}
+export async function integrationStopped(): Promise<void> {
+  if (runtimeActive()) throw new Error('请先停止受管实例或等待诊断完成');
+  const state = await system.isComfyUIRunning(currentSettings.rootDir);
+  if (state.running) throw new Error('检测到环境 Python 进程，请手动停止后重试');
+}
 function beginOp(): void {
+  if (busyOps > 0 || runtimeActive()) throw new Error("已有环境操作或受管实例进行中，请先停止后重试");
   busyOps++;
 }
 function endOp(): void {
@@ -73,9 +100,9 @@ async function ensureComfyUIClosed(s: AppSettings, log: LogFn, action: "升级" 
       type: "warning",
       title: "ComfyUI 正在运行",
       message: `检测到 ComfyUI 正在运行，${action}前需要先关闭它`,
-      detail: `「自动关闭」将结束 ComfyUI 进程 (PID: ${runState.pids.join(", ")})。\n工作流会自动保存在 user 目录，不会丢失。`,
-      buttons: ["取消", "自动关闭并继续"],
-      defaultId: 1,
+      detail: `不会自动按路径结束 Python。请先在启动面板停止受管实例，其他进程手动关闭后重试。未保存任务可能丢失。`,
+      buttons: ["取消", "了解，返回手动关闭"],
+      defaultId: 0,
       cancelId: 0,
     });
     autoClose = r.response === 1;
@@ -85,18 +112,17 @@ async function ensureComfyUIClosed(s: AppSettings, log: LogFn, action: "升级" 
     return false;
   }
 
-  log("info", "正在自动关闭 ComfyUI ...");
-  const closed = await system.closeComfyUIProcesses(s.rootDir);
-  if (!closed.ok) {
-    log("error", `自动关闭失败: ${closed.error || "未知原因"}`);
-    return false;
-  }
-  log("info", `已关闭 ComfyUI（${closed.killed} 个进程），继续${action}`);
-  return true;
+  log("error", `请先在启动面板停止受管实例；其他 Python 请手动关闭，禁止按路径批量终止。${action}已取消。`);
+  return false;
 }
 
 // 从本地持久化文件加载设置
 let currentSettings: AppSettings = settings.loadSettings();
+export function runtimeRoot(): string { return currentSettings.rootDir; }
+export async function runtimeGuard(): Promise<void> {
+  if (busyOps || readPendingUpdate(currentSettings.rootDir) || await integrationPending()) throw new Error("请先完成环境操作或恢复任务");
+  if (busyOps) throw new Error('环境操作正在进行');
+}
 
 const logSubscribers = new Map<string, LogFn>();
 
@@ -177,18 +203,32 @@ function clearChannel(channelId: string): void {
 }
 
 export function registerHandlers(): void {
+  // Guard all legacy mutations before their existing synchronous lock acquisition.
+  const originalHandle = ipcMain.handle.bind(ipcMain);
+  const guarded = new Set(['initGitRepo','update','restoreBackup','deleteBackup','cleanOrphanBackups','createManualBackup','launch','setSettings']);
+  const recovery = new Set(['recoverPendingUpdate','abandonPendingUpdate']);
+  const handle = ((channel: string, listener: any) => originalHandle(channel, async (event: IpcMainInvokeEvent, ...args: any[]) => {
+    const win = (globalThis as any).__mainWindow as BrowserWindow | undefined;
+    if (win && (event.sender !== win.webContents || event.senderFrame !== event.sender.mainFrame)) throw new Error('Untrusted IPC sender');
+    if ((guarded.has(channel) || recovery.has(channel)) && await integrationPending()) throw new Error('请先处理节点待恢复任务');
+    return listener(event, ...args);
+  })) as typeof ipcMain.handle;
+  // Runtime module is loaded separately by production index; legacy launch channels
+  // are replaced there after registration so isolated/test loaders never execute it.
   // 设置
-  ipcMain.handle("setSettings", (_e: IpcMainInvokeEvent, s: AppSettings) => {
+  handle("setSettings", async (_e: IpcMainInvokeEvent, s: AppSettings) => {
+    await runtimeGuard();
+    if (busyOps > 0 || runtimeActive()) throw new Error("环境操作或受管运行期间禁止更改设置");
     const normalized = settings.normalizeSettings(s);
     settings.saveSettings(normalized);
     currentSettings = normalized;
     invalidateDetectCache(); // 目录/代理变了，缓存作废
     return true;
   });
-  ipcMain.handle("getSettings", () => currentSettings);
+  handle("getSettings", () => currentSettings);
 
   // 应用窗口尺寸
-  ipcMain.handle("applyWindowSize", (_e: IpcMainInvokeEvent, w: number, h: number) => {
+  handle("applyWindowSize", (_e: IpcMainInvokeEvent, w: number, h: number) => {
     const win = (globalThis as any).__mainWindow as BrowserWindow | undefined;
     if (win && !win.isDestroyed()) {
       win.setSize(Math.max(960, Math.floor(w)), Math.max(640, Math.floor(h)));
@@ -197,13 +237,15 @@ export function registerHandlers(): void {
   });
 
   // 自动搜寻 ComfyUI 目录
-  ipcMain.handle("searchComfyUIPaths", () => finder.findComfyUIPaths());
+  handle("searchComfyUIPaths", () => finder.findComfyUIPaths());
 
   // 将官方 zip 安装初始化为 git 仓库，恢复版本切换能力
-  ipcMain.handle("initGitRepo", async (): Promise<{ success: boolean; message: string }> => {
+  handle("initGitRepo", async (): Promise<{ success: boolean; message: string }> => {
     const log = makeLogger("init-git");
     beginOp();
     try {
+      if (readPendingUpdate(currentSettings.rootDir)) throw new Error("请先处理待恢复任务");
+      if (!(await ensureComfyUIClosed(currentSettings, log, "升级"))) throw new Error("请先关闭 ComfyUI");
       await git.initGitRepo(currentSettings, log);
       invalidateDetectCache();
       log("info", "git 仓库初始化完成，版本切换已可用");
@@ -218,22 +260,22 @@ export function registerHandlers(): void {
   });
 
   // 探测（带缓存 + 并发去重）
-  ipcMain.handle("detect", (): Promise<DetectResult> => detectCached(currentSettings));
+  handle("detect", (): Promise<DetectResult> => detectCached(currentSettings));
 
   // 立即检查数据目录保护状态（跳过缓存，用于用户手动触发的「立即检查」）
-  ipcMain.handle("checkProtection", (): Promise<ProtectionCheck> =>
+  handle("checkProtection", (): Promise<ProtectionCheck> =>
     detector.checkDataDirProtection(currentSettings)
   );
 
   // 系统硬件信息（CPU/GPU/内存/温度）- 带 2s 短缓存 + 并发去重
-  ipcMain.handle("getSystemInfo", (): Promise<SystemInfo> => systemInfoCached());
+  handle("getSystemInfo", (): Promise<SystemInfo> => systemInfoCached());
 
   // 状态快照（复用探测缓存，不再重复跑 torch/git 探测）
-  ipcMain.handle("getStatus", async (): Promise<StatusSnapshot> => {
+  handle("getStatus", async (): Promise<StatusSnapshot> => {
     const s = currentSettings;
     const [d, backups] = await Promise.all([
       detectCached(s),
-      Promise.resolve(backup.readManifests(s.rootDir)),
+      Promise.resolve(backup.listCurrentBackups(s.rootDir)),
     ]);
     return {
       rootDir: s.rootDir,
@@ -247,7 +289,7 @@ export function registerHandlers(): void {
 
   // 版本列表（先返回 tag + commit/date；GitHub release 大小异步补齐）
   // fetch 失败不阻断列表：降级用本地 tag，并在日志里说明原因
-  ipcMain.handle("getVersions", async (_e: IpcMainInvokeEvent, doFetch: boolean): Promise<VersionInfo[]> => {
+  handle("getVersions", async (_e: IpcMainInvokeEvent, doFetch: boolean): Promise<VersionInfo[]> => {
     const log = makeLogger("update");
     if (doFetch) {
       try {
@@ -292,12 +334,12 @@ export function registerHandlers(): void {
   });
 
   // 升级编排（原子化 + 失败兜底）
-  ipcMain.handle(
+  handle(
     "update",
     async (
       _e: IpcMainInvokeEvent,
       opts: { target: string; withDeps: boolean; fullBackup: boolean }
-    ): Promise<{ success: boolean; message: string }> => {
+    ): Promise<{ success: boolean; message: string; recovery?: import("../../shared/types.js").RestoreResult }> => {
       const log = makeLogger("update");
       const s = currentSettings;
       beginOp();
@@ -310,20 +352,26 @@ export function registerHandlers(): void {
       // 连"升级前是什么版本"都拿不到，也就无从回滚。
       let before: { tag: string; commit: string } | null = null;
       let backupId: string | null = null;
-      let preservePending = false;
+      let preservePending = true;
+      let ownsPending = false;
       // 当前阶段：决定 catch 里是否需要回滚代码。
       // 关键：备份/快照阶段代码还没动过，此时中断不应执行任何 git 操作 ——
       // 旧实现无脑回滚（checkout --force + clean -fd），会把用户自己的工作区
       // 改动和未跟踪文件一并清掉，属于纯误伤。
       let stage: "pre" | "backup" | "switch" | "deps" = "pre";
+      let inventory: Awaited<ReturnType<NonNullable<typeof inventoryRecorder>>> | undefined;
+      let updateOutcome='failed-or-cancelled';
 
       try {
+        if (readPendingUpdate(s.rootDir)) throw new Error("存在未完成或损坏的恢复记录，请先恢复或明确放弃");
         log("info", `=== 开始升级到 ${opts.target} ===`);
 
         // 前置检查：ComfyUI 运行中会撞上文件锁。弹窗让用户选择自动关闭或取消。
         if (!(await ensureComfyUIClosed(s, log, "升级"))) {
           return { success: false, message: "ComfyUI 正在运行，已取消升级" };
         }
+
+        try { inventory=await inventoryRecorder?.(s.rootDir); if(inventory)log('info',`节点升级前清单已保存：${inventory.directory}（非联合恢复快照）`); } catch(error) { log('warn',`节点清单记录失败，不改变原升级保护：${String(error)}`); }
 
         // 步骤0：记录原状态（兜底用）
         // 注意：回滚只能用 before.commit，不能用 before.tag ——
@@ -352,7 +400,9 @@ export function registerHandlers(): void {
           backupId: null,
           target: opts.target,
           startedAt: new Date().toISOString(),
+          withDeps: opts.withDeps,
         });
+        ownsPending = true;
         if (opts.fullBackup) {
           log("info", "步骤1/4: 整目录备份...");
           log("progress", "5|步骤1/4 准备备份");
@@ -387,6 +437,7 @@ export function registerHandlers(): void {
             backupId,
             target: opts.target,
             startedAt: new Date().toISOString(),
+          withDeps: opts.withDeps,
           });
         } else {
           // 轻量模式：不拷贝文件，但必须登记一条 git-only 备份，
@@ -401,7 +452,7 @@ export function registerHandlers(): void {
         // 步骤2：pip freeze 快照
         log("progress", "76|步骤2/4 记录依赖快照");
         log("info", "步骤2/4: 记录依赖快照...");
-        const snapPath = `${backup.backupRoot(s.rootDir)}/_last_freeze.txt`;
+        const snapPath = join(backup.backupRoot(s.rootDir), backupId!, "pip_freeze.txt");
         await pip.freezeSnapshot(s, snapPath, log);
 
         // 步骤3：git 切换
@@ -414,6 +465,7 @@ export function registerHandlers(): void {
           backupId,
           target: opts.target,
           startedAt: new Date().toISOString(),
+          withDeps: opts.withDeps,
         });
         log("progress", "81|步骤3/4 切换版本");
         log("info", `步骤3/4: 切换到 ${opts.target} ...`);
@@ -428,6 +480,7 @@ export function registerHandlers(): void {
           backupId,
           target: opts.target,
           startedAt: new Date().toISOString(),
+          withDeps: opts.withDeps,
         });
         log("progress", "90|步骤4/4 更新依赖");
         if (opts.withDeps) {
@@ -455,6 +508,9 @@ export function registerHandlers(): void {
           log("info", `提示：stash 栈中有 ${stashed} 条改动（含切换时暂存的未提交内容），如需找回请 git stash pop`);
         }
         invalidateDetectCache(); // 版本/依赖可能变化
+        clearPendingUpdate(s.rootDir);
+        preservePending = true;
+        updateOutcome='success';
         return { success: true, message: `已升级到 ${opts.target}` };
       } catch (err: any) {
         const aborted = err instanceof backup.BackupAbortError;
@@ -465,103 +521,12 @@ export function registerHandlers(): void {
         // checkout --force 会丢弃用户工作区改动，clean -fd 会删除未跟踪文件。
         // 因此这两个阶段直接跳过 git 回滚，只清理备份半成品。
         if (stage === "switch" || stage === "deps") {
-          // 代码已被改动，必须回滚
-          log("warn", "开始兜底回滚...");
-
-          // 回滚代码：必须回到升级前的精确 commit（不是 master，也不是 before.tag）。
-          // 用 checkoutRef 而非 switchTo —— 回滚不应再 stash，否则升级残留改动会压栈。
-          //
-          // 【为什么不再用 clean:true】
-          // clean -fd 会删掉所有未跟踪文件，其中可能包含用户自己放置的内容
-          // （自写节点脚本、配置等），无法区分「升级残留」与「用户文件」。
-          // 权衡后选择保留：checkout 本身就会删除「当前 HEAD 跟踪、目标 commit
-          // 不存在」的文件，残留的少量未跟踪文件不会导致 ComfyUI 起不来，
-          // 而误删用户文件是不可逆的。
-          const rollbackRef = before?.commit || before?.tag || "";
-          try {
-            if (rollbackRef) {
-              // 回滚前先把工作区残留改动压栈保护：checkout --force 会丢弃一切改动，
-              // 若升级在 switchTo 的 stash 之前就失败，用户改动此刻仍在工作区，
-              // 直接回滚 = 永久丢失。压栈后即使 pop 失败，改动也还安全地留在 stash 里。
-              const stashedNow = await git.stashPush(s, log, "comfyupdater: rollback-protect");
-              if (stashedNow) {
-                log("info", "回滚前已把工作区残留改动存入 stash 保护");
-              }
-
-              log("info", `回滚代码到升级前: ${before?.tag || "?"} (${rollbackRef.slice(0, 8)})`);
-              await git.checkoutRef(s, rollbackRef, log, { clean: false });
-
-              // 回滚完成，把用户改动还回去。注意 stash 栈可能不止一条：
-              //   - 若升级在 switchTo 之前就失败，用户改动此刻仍在工作区，上面
-              //     stashPush 压入了 "rollback-protect"；
-              //   - 若升级已走到 switchTo（它内部 `git stash --include-untracked`），
-              //     用户改动被收进 "comfyupdater: switch-protect" 条目，工作区此时
-              //     是干净的，上面的 stashPush 会返回 false（无改动可压），但该条目仍在栈里。
-              // 两种情况都要还原：用 popOwnedStash 只弹带 "comfyupdater:" 前缀的条目
-              // （含 switch-protect 与 rollback-protect），绝不碰用户升级前自己手动
-              // stash 的历史改动；遇到冲突弹不动也停（改动安全留在栈里）。
-              const remainingOwned = await git.popOwnedStash(s, log);
-              {
-                if (remainingOwned > 0) {
-                  log(
-                    "warn",
-                    `部分工作区改动自动恢复失败（可能存在冲突），改动仍安全保存在 stash 中。\n` +
-                      `  我们压入的 stash 中还有 ${remainingOwned} 条未还原，可手动执行：git stash list / git stash pop`
-                  );
-                } else {
-                  log("info", "已将工作区改动恢复回原位");
-                }
-              }
-            } else {
-              preservePending = true;
-              log("warn", "未能获取升级前版本信息，跳过代码回滚");
-            }
-          } catch (rerr: any) {
-            preservePending = true;
-            log("error", `代码回滚失败: ${rerr?.message || rerr}`);
-          }
-
-          // 还原文件：独立于上面的 try，确保即使 git 回滚失败也仍尝试文件还原。
-          // 关键：只还原「本次」创建的备份（backupId）。此前这里读 manifests[0]，
-          // 一旦步骤1备份自身失败（backupId 为空）却存在旧备份，就会把旧备份覆盖回去，
-          // 造成数据损坏。
-          if (backupId) {
-            try {
-              log("info", `还原本次备份: ${backupId}`);
-              await backup.restoreBackup(s, backupId, log);
-              log("warn", "已回滚到升级前状态");
-            } catch (rerr: any) {
-              preservePending = true;
-              log("error", `备份还原失败: ${rerr?.message || rerr}`);
-            }
-          } else {
-            log("warn", "本次未创建成功任何备份，无法还原文件");
-          }
-
-          // ===== 依赖环境还原（轻量模式的缺口）=====
-          // 整目录备份已包含 python_embeded，restoreBackup 会把依赖一并还原。
-          // 轻量模式没有文件备份，若升级在"装依赖"阶段中断，python 环境会停在
-          // 装了一半的状态 —— 步骤2 存过 pip freeze 快照，这里必须用它回装，
-          // 否则"还原到升级前"就只对代码成立，依赖环境仍是坏的。
-          if (!opts.fullBackup && opts.withDeps) {
-            const snap = join(backup.backupRoot(s.rootDir), "_last_freeze.txt");
-            if (existsSync(snap)) {
-              log("info", "轻量模式：按升级前的 pip 快照回装依赖，还原 Python 环境...");
-              try {
-                await pip.installSnapshot(s, snap, log);
-                log("info", "依赖环境已还原到升级前");
-              } catch (rerr: any) {
-                preservePending = true;
-                log(
-                  "error",
-                  `依赖回装失败: ${rerr?.message || rerr}\n` +
-                    `  可手动执行：python_embeded\\python.exe -m pip install -r ${snap}`
-                );
-              }
-            } else {
-              preservePending = true;
-              log("warn", `未找到升级前的 pip 快照（${snap}），Python 依赖无法自动还原`);
-            }
+          const pending = readPendingUpdate(s.rootDir);
+          if (pending && ownsPending) {
+            const result = await recoverOperation(s, pending, log);
+            preservePending = !result.success;
+            invalidateDetectCache();
+            return { success: false, message: `${err?.message || "升级失败"}；${result.message}`, recovery: result };
           }
         } else {
           // pre / backup 阶段：代码从未被改动，无需 git 回滚。
@@ -577,17 +542,22 @@ export function registerHandlers(): void {
         invalidateDetectCache();
         return { success: false, message: err?.message || "升级失败" };
       } finally {
+        // 清单观察失败不能覆盖升级/回滚结果或清除pending。
+        try { if(inventory){const result=await inventory.finish(updateOutcome);log('info',`节点升级后差异：${result.changes} 项；${result.directory}（inventory-only）`);} } catch(error) { log('warn',`节点升级后清单/diff记录失败：${String(error)}`); }
         // 回滚失败时保留恢复依据，不能把未恢复环境误标为已处理。
-        if (!preservePending) clearPendingUpdate(s.rootDir);
-        updateController = null;
-        endOp();
-        clearChannel("update");
+        try {
+          if (ownsPending && (stage === "backup" || !preservePending)) clearPendingUpdate(s.rootDir);
+        } finally {
+          updateController = null;
+          endOp();
+          clearChannel("update");
+        }
       }
     }
   );
 
   // 还原整目录备份
-  ipcMain.handle(
+  handle(
     "restoreBackup",
     async (_e: IpcMainInvokeEvent, backupId: string): Promise<{ success: boolean; message: string }> => {
       const log = makeLogger("restore");
@@ -598,10 +568,15 @@ export function registerHandlers(): void {
           return { success: false, message: "ComfyUI 正在运行，已取消还原" };
         }
         log("info", `还原备份 ${backupId} ...`);
-        await backup.restoreBackup(currentSettings, backupId, log);
-        log("info", "还原完成");
+        if (readPendingUpdate(currentSettings.rootDir)) throw new Error("请先处理待恢复任务");
+        const manifest = backup.listCurrentBackups(currentSettings.rootDir).find(b => b.id === backupId);
+        if (!manifest || !/^[a-f0-9]{40}$/i.test(manifest.comfyuiCommit)) throw new Error("缺少可信备份提交，禁止自动还原");
+        const pending = { operation: "restore" as const, phase: "switch" as const, beforeTag: manifest.comfyuiTag, beforeCommit: manifest.comfyuiCommit, backupId, target: manifest.comfyuiTag, startedAt: new Date().toISOString(), withDeps: false };
+        writePendingUpdate(currentSettings.rootDir, pending);
+        const result = await recoverOperation(currentSettings, pending, log);
+        log("info", result.message);
         invalidateDetectCache(); // 版本/依赖可能变化
-        return { success: true, message: "还原完成" };
+        return result;
       } catch (err: any) {
         log("error", `还原失败: ${err?.message || err}`);
         return { success: false, message: err?.message || "还原失败" };
@@ -613,23 +588,27 @@ export function registerHandlers(): void {
   );
 
   // 删除备份
-  ipcMain.handle("deleteBackup", async (_e: IpcMainInvokeEvent, backupId: string) => {
-    await backup.deleteBackup(currentSettings.rootDir, backupId);
-    return true;
+  handle("deleteBackup", async (_e: IpcMainInvokeEvent, backupId: string) => {
+    beginOp();
+    try {
+      if (readPendingUpdate(currentSettings.rootDir)) throw new Error("待恢复任务存在，禁止删除恢复依据");
+      await backup.deleteBackup(currentSettings.rootDir, backupId); return true;
+    } finally { endOp(); }
   });
 
   // 扫描孤儿备份（只读，供 UI 展示后由用户确认再删）
-  ipcMain.handle("listOrphanBackups", () => {
+  handle("listOrphanBackups", () => {
     return backup.listOrphanBackups(currentSettings.rootDir);
   });
 
   // 清理孤儿备份
-  ipcMain.handle("cleanOrphanBackups", () => {
-    return backup.cleanOrphanBackups(currentSettings.rootDir);
+  handle("cleanOrphanBackups", async () => {
+    beginOp();
+    try { return await backup.cleanOrphanBackups(currentSettings.rootDir); } finally { endOp(); }
   });
 
   // 手动创建整目录备份（支持中止）
-  ipcMain.handle("createManualBackup", async (): Promise<BackupManifest> => {
+  handle("createManualBackup", async (): Promise<BackupManifest> => {
     const log = makeLogger("manual-backup");
     const s = currentSettings;
     beginOp();
@@ -644,8 +623,10 @@ export function registerHandlers(): void {
     } catch {
       // zip 用户无 git，使用 manual 标记
     }
-    const torch = await pip.detectTorch(s);
     try {
+      if (readPendingUpdate(s.rootDir)) throw new Error("请先处理待恢复任务");
+      if (!(await ensureComfyUIClosed(s, log, "还原"))) throw new Error("请先关闭 ComfyUI 再备份");
+      const torch = await pip.detectTorch(s);
       const manifest = await backup.createBackup(s, tag, commit, torch, log, manualBackupController.signal);
       return manifest;
     } finally {
@@ -658,7 +639,7 @@ export function registerHandlers(): void {
   });
 
   // 中止当前备份（清理未完成部分）
-  ipcMain.handle("cancelBackup", (): { success: boolean } => {
+  handle("cancelBackup", (): { success: boolean } => {
     backup.cancelBackup();
     manualBackupController?.abort();
     // 升级流程内嵌的备份同样可被中止
@@ -667,99 +648,61 @@ export function registerHandlers(): void {
   });
 
   // 检查上次是否有未走完的升级（崩溃 / 进程被杀导致 catch 未执行）
-  ipcMain.handle("getPendingUpdate", () => readPendingUpdate(currentSettings.rootDir));
+  handle("getPendingUpdate", () => readPendingUpdate(currentSettings.rootDir));
+  handle("abandonPendingUpdate", async () => {
+    beginOp();
+    try {
+      const answer = await dialog.showMessageBox({ type: "warning", buttons: ["保留待恢复任务", "明确放弃恢复"], defaultId: 0, cancelId: 0,
+        message: "放弃不会修复环境，也不会删除备份或中断目录。环境可能仍不可用。确认仅归档待恢复记录并解除该任务阻断？" });
+      if (answer.response !== 1) return { success: false, message: "已保留待恢复任务" };
+      return { success: true, message: `已放弃自动恢复，原记录保留于 ${abandonPendingUpdate(currentSettings.rootDir)}` };
+    } finally { endOp(); }
+  });
 
   // 把环境恢复到上次未完成升级之前的状态。
   // 仅在 phase 已越过备份阶段时才需要动代码；备份阶段崩溃等价于什么都没发生。
-  ipcMain.handle(
+  handle(
     "recoverPendingUpdate",
     async (): Promise<{ success: boolean; message: string; skipped?: boolean }> => {
       const log = makeLogger("update");
       const s = currentSettings;
-      const pending = readPendingUpdate(s.rootDir);
-      if (!pending) {
-        return { success: true, message: "没有待恢复的升级", skipped: true };
-      }
+      beginOp();
       try {
-        if (pending.phase === "backup") {
-          // 代码没动过，只需清掉可能残留的备份半成品与标记文件
-          log("info", "上次升级中断在备份阶段，代码未改动 —— 仅清理残留");
-          clearPendingUpdate(s.rootDir);
-          return { success: true, message: "上次升级中断在备份阶段，环境未受影响", skipped: true };
-        }
-
-        if (!(await ensureComfyUIClosed(s, log, "还原"))) {
-          return { success: false, message: "无法安全恢复，请先关闭 ComfyUI" };
-        }
-        log("warn", `检测到上次升级未完成（阶段: ${pending.phase}），开始恢复到升级前环境...`);
-        const ref = pending.beforeCommit;
-        if (ref && /^[0-9a-f]{40}$/i.test(ref)) {
-          // 与 update 回滚一致：先把工作区残留改动压栈保护，再 checkout，最后还原
-          const stashedNow = await git.stashPush(s, log, "comfyupdater: crash-recover-protect");
-          if (stashedNow) log("info", "回滚前已把工作区残留改动存入 stash 保护");
-
-          log("info", `回滚代码到 ${pending.beforeTag || "?"} (${ref.slice(0, 8)})`);
-          // 不用 clean：避免误删用户未跟踪文件，详见 update 回滚处说明
-          await git.checkoutRef(s, ref, log, { clean: false });
-
-          // 还原用户改动：用 popOwnedStash 只弹带 "comfyupdater:" 前缀的条目
-          // （含 switchTo 遗留的 switch-protect 与上面的 crash-recover-protect），
-          // 绝不碰用户升级前自己手动 stash 的历史改动；遇到冲突弹不动也停。
-          const remainingOwned = await git.popOwnedStash(s, log);
-          {
-            if (remainingOwned > 0) {
-              log("warn", `部分工作区改动自动恢复失败，改动仍安全保存在 stash 中（我们压入的 stash 还有 ${remainingOwned} 条未还原），可手动 git stash pop`);
-            } else {
-              log("info", "已将工作区改动恢复回原位");
-            }
-          }
-        } else {
-          throw new Error("上次升级未记录有效 commit，无法确认恢复完成");
-        }
-
-        let restoredFiles = false;
-        if (pending.backupId) {
-          const manifest = backup.readManifests(s.rootDir).find(m => m.id === pending.backupId);
-          if (!manifest) throw new Error("未找到待恢复的备份清单");
-          log("info", `还原上次升级的备份: ${pending.backupId}`);
-          await backup.restoreBackup(s, pending.backupId, log);
-          restoredFiles = manifest.type !== "git-only";
-        }
-
-        // 轻量模式且未还原出文件时，用 pip 快照把 Python 环境拉回升级前
-        if (!restoredFiles && pending.phase === "deps") {
-          const snap = join(backup.backupRoot(s.rootDir), "_last_freeze.txt");
-          if (!existsSync(snap)) throw new Error("未找到升级前的 pip 快照，无法恢复 Python 环境");
-          log("info", "按升级前的 pip 快照回装依赖，还原 Python 环境...");
-          await pip.installSnapshot(s, snap, log);
-          log("info", "依赖环境已还原到升级前");
-        }
-
-        clearPendingUpdate(s.rootDir);
+        const pending = readPendingUpdate(s.rootDir);
+        if (!pending) return { success: true, message: "没有待恢复的升级", skipped: true };
+        if (pending.status === "corrupt") throw new Error(pending.error);
+        if (pending.phase !== "backup" && !(await ensureComfyUIClosed(s, log, "还原"))) return { success: false, message: "请先关闭 ComfyUI" };
+        const result = await recoverOperation(s, pending, log);
         invalidateDetectCache();
-        log("info", "已恢复到升级前的环境");
-        return { success: true, message: "已恢复到升级前的环境" };
+        return result;
       } catch (err: any) {
-        log("error", `恢复失败: ${err?.message || err}`);
-        return { success: false, message: err?.message || "恢复失败" };
-      } finally {
-        clearChannel("update");
-      }
+        log("error", String(err.message || err));
+        return { success: false, message: String(err.message || err) };
+      } finally { endOp(); clearChannel("update"); }
     }
   );
 
   // 备份列表
-  ipcMain.handle("listBackups", (): BackupManifest[] => {
-    return backup.readManifests(currentSettings.rootDir);
+  handle("listBackups", (): BackupManifest[] => {
+    return backup.listCurrentBackups(currentSettings.rootDir);
   });
 
   // 启动
-  ipcMain.handle("launch", (_e: IpcMainInvokeEvent, mode: "gpu" | "cpu") => {
-    return launcher.launch(currentSettings, mode, makeLogger("launch"));
+  handle("getLaunchState", () => system.getComfyUIServiceState(currentSettings.rootDir));
+  handle("launch", async (_e: IpcMainInvokeEvent, mode: "gpu" | "cpu") => {
+    if (readPendingUpdate(currentSettings.rootDir)) throw new Error("请先完成环境操作或恢复任务");
+    if (mode !== "gpu" && mode !== "cpu") throw new Error("无效启动模式");
+    beginOp();
+    try {
+      const state = await system.getComfyUIServiceState(currentSettings.rootDir);
+      if (state.running || state.portOccupied) return { ok: false, error: "当前环境已有 Python 进程或默认端口 8188 被占用，请先检查控制台" };
+      const result = await launcher.launch(currentSettings, mode, makeLogger("launch"));
+      return { ...result, state: result.ok ? "sent" : "failed", ready: false };
+    } finally { endOp(); }
   });
 
   // 停止 ComfyUI
-  ipcMain.handle("stopComfyUI", async () => {
+  handle("stopComfyUI", async () => {
     const log = makeLogger("launch");
     log("info", "正在停止 ComfyUI ...");
     const r = await system.closeComfyUIProcesses(currentSettings.rootDir);
@@ -772,7 +715,7 @@ export function registerHandlers(): void {
   });
 
   // 窗口控制（无边框窗口需要自建标题栏按钮）
-  ipcMain.handle(
+  handle(
     "windowControl",
     (
       _e: IpcMainInvokeEvent,

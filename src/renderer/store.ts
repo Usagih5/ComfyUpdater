@@ -40,7 +40,11 @@ export const store = reactive({
   },
   backups: [] as BackupManifest[],
   logs: [] as LogEntry[],
-  currentPage: "dashboard" as "dashboard" | "versions" | "backups" | "settings" | "help",
+  recoveryResult: null as any,
+  showRecovery(result: any) {
+    if (result?.code) this.recoveryResult = result;
+  },
+  currentPage: "dashboard" as "dashboard" | "versions" | "backups" | "settings" | "help" | "management",
 
   theme: loadTheme() as Theme,
   busy: false,

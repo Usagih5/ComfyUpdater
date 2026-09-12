@@ -72,9 +72,9 @@ console.log("\n== R1 updateState：写/读/清 + 损坏容错 ==");
 
   // 损坏容错：文件存在但 JSON 非法 / 缺 beforeCommit -> 视为无状态
   writeFileSync(updateStatePath(rootDir), "{ broken json");
-  check("损坏 JSON 读作 null", readPendingUpdate(rootDir) === null);
+  check("损坏 JSON 显式报告 corrupt", readPendingUpdate(rootDir)?.status === "corrupt");
   writeFileSync(updateStatePath(rootDir), JSON.stringify({ phase: "switch", beforeTag: "x" })); // 缺 beforeCommit
-  check("缺 beforeCommit 读作 null（避免拿错误 commit 回滚）", readPendingUpdate(rootDir) === null);
+  check("缺 beforeCommit 显式报告 corrupt（禁止回滚）", readPendingUpdate(rootDir)?.status === "corrupt");
   clearPendingUpdate(rootDir);
 }
 

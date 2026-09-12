@@ -452,6 +452,7 @@ async function doUpdate() {
       withDeps: withDeps.value,
       fullBackup: fullBackup.value,
     });
+    store.showRecovery(res.recovery);
     currentStep.value = steps.length;
     store.pushLog({
       time: "",

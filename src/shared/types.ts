@@ -1,4 +1,20 @@
+export type ComponentStatus = "ok" | "failed" | "skipped" | "best-effort";
+export interface RestoreResult {
+  code: ComponentStatus;
+  python: ComponentStatus;
+  plugins: ComponentStatus;
+  config: ComponentStatus;
+  success: boolean;
+  message: string;
+  errors: string[];
+}
+
 export interface BackupManifest {
+  formatVersion?: number;
+  environmentId?: string;
+  sourceRoot?: string;
+  components?: { code: boolean; python: boolean; plugins: boolean; config: boolean; excluded: string[] };
+  checksums?: Record<string, string>;
   id: string;
   createdAt: string;
   comfyuiTag: string; // 如 v0.30.0 或 "master"

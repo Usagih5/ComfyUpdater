@@ -1,7 +1,10 @@
 import { existsSync, mkdirSync, promises as fsPromises, writeFileSync, readFileSync, rmSync, renameSync, copyFileSync } from "fs";
+import { createHash } from "crypto";
+import { createReadStream } from "fs";
+import { environmentId, environmentBackupRoot } from "./environment.js";
 import { join, basename } from "path";
 import { execFile, spawn, ChildProcess } from "child_process";
-import { AppSettings, BackupManifest } from "../../shared/types.js";
+import { AppSettings, BackupManifest, RestoreResult } from "../../shared/types.js";
 import { LogFn } from "./env.js";
 import { pythonExe } from "./pip.js";
 import { safePath as assertSafePath, safeTree, validManifest, validId, safeBackupDir, restoreValidated } from "./backupSafety.js";
@@ -11,7 +14,7 @@ let activeBackup: { child?: ChildProcess; cwd: string; id: string } | null = nul
 
 // 备份根目录：ComfyUI 根目录的同级 _comfyup_backups
 export function backupRoot(rootDir: string): string {
-  return join(rootDir, "..", "_comfyup_backups");
+  return environmentBackupRoot(rootDir);
 }
 
 // 需要排除的数据目录（永不覆盖）
@@ -63,7 +66,9 @@ export function readManifests(rootDir: string): BackupManifest[] {
   if (main) return main;
   // 主文件损坏时回退到上一次成功写入的 .bak，列表与还原仍可用
   const bak = parseManifestFile(mp + ".bak");
-  return bak || [];
+  if (bak) return bak;
+  if (existsSync(mp) || existsSync(mp + ".bak")) throw new Error("备份清单损坏，拒绝覆盖或恢复");
+  return [];
 }
 
 // 主 manifest 是否不健康：文件存在但解析失败，或整个文件丢失（只剩 .bak）。
@@ -84,13 +89,21 @@ export function isManifestCorrupt(rootDir: string): boolean {
   return !parseManifestFile(mp + ".bak");
 }
 
+export function listCurrentBackups(rootDir: string): BackupManifest[] {
+  return readManifests(rootDir).filter(m => m.environmentId === environmentId(rootDir));
+}
+
 function writeManifests(rootDir: string, list: BackupManifest[]): void {
+  const mpCheck = manifestPath(rootDir);
+  if ((existsSync(mpCheck) || existsSync(mpCheck + ".bak")) && isMainManifestBroken(rootDir))
+    throw new Error("主备份清单损坏或缺失，请先修复；禁止用旧清单覆盖最新记录");
   const dir = backupRoot(rootDir);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   // 原子写：先写 .tmp 再 rename，写一半崩溃/断电不会留下损坏的 manifest；
   // rename 前把当前文件留作 .bak，供损坏后回退。
   const mp = manifestPath(rootDir);
   const tmp = mp + ".tmp";
+  assertSafePath(mp); assertSafePath(tmp); assertSafePath(mp + ".bak");
   writeFileSync(tmp, JSON.stringify(list, null, 2), "utf-8");
   try {
     if (existsSync(mp)) copyFileSync(mp, mp + ".bak");
@@ -181,6 +194,8 @@ export async function createBackup(
   signal?: AbortSignal
 ): Promise<BackupManifest> {
   const root = backupRoot(settings.rootDir);
+  assertSafePath(root);
+  readManifests(settings.rootDir);
   if (!existsSync(root)) mkdirSync(root, { recursive: true });
 
   const id = `bk_${Date.now()}`;
@@ -283,10 +298,7 @@ export async function createBackup(
     // 改用 -mx0（仅存储，不压缩）：速度接近磁盘顺序写（数百 MB/s），体积几乎不变。
     if (signal?.aborted) throw new BackupAbortError();
     if (!existsSync(srcPy)) {
-      // 目录不存在时 7z 会以非 0 退出，若直接判失败会导致整目录备份中断。
-      // 这里降级为跳过：备份仍产出 ComfyUI 代码，还原时按归档缺失处理。
-      onLog("warn", `未找到 ${srcPy}，跳过 python 依赖备份（还原时也将跳过该部分）`);
-      progress(95, "跳过 python 依赖");
+      throw new Error(`未找到必需 Python 目录: ${srcPy}，不能创建代码与 Python 备份`);
     } else {
       progress(30, "备份 python 依赖");
       onLog("info", `备份 python 依赖（存储模式，不压缩以提速） -> ${dest}/python_embeded.7z`);
@@ -339,6 +351,8 @@ export async function createBackup(
       pipSnapshotPath: "pip_freeze.txt",
       sizeBytes,
       type: "full",
+      ...backupIdentity(settings, true),
+      checksums: { "ComfyUI.7z": await sha256(join(dest, "ComfyUI.7z")), "python_embeded.7z": await sha256(join(dest, "python_embeded.7z")) },
     };
 
     const list = readManifests(settings.rootDir);
@@ -377,6 +391,8 @@ export function createGitOnlyBackup(
   torchVersion: string
 ): string {
   const root = backupRoot(settings.rootDir);
+  assertSafePath(root);
+  readManifests(settings.rootDir);
   if (!existsSync(root)) mkdirSync(root, { recursive: true });
 
   const id = `bk_${Date.now()}`;
@@ -392,6 +408,7 @@ export function createGitOnlyBackup(
     pipSnapshotPath: "",
     sizeBytes: 0,
     type: "git-only",
+    ...backupIdentity(settings, false),
   };
 
   const list = readManifests(settings.rootDir);
@@ -442,11 +459,12 @@ export class BackupAbortError extends Error {
 }
 
 // full 与无 type 的旧备份均要求两个完整归档；git-only 不要求归档。
-export async function restoreBackup(settings: AppSettings, backupId: string, onLog: LogFn): Promise<void> {
+export async function restoreBackup(settings: AppSettings, backupId: string, onLog: LogFn): Promise<RestoreResult> {
   const dest = safeBackupDir(backupRoot(settings.rootDir), backupId);
   const manifest = readManifests(settings.rootDir).find((m) => m.id === backupId);
   if (!manifest || !existsSync(dest)) throw new Error("备份不存在或 manifest 无有效归属记录");
-  await restoreValidated(settings.rootDir, dest, manifest, manifest.type === "git-only" ? "" : await find7z(), onLog);
+  if (manifest.environmentId !== environmentId(settings.rootDir)) throw new Error("备份来源待确认或属于其他环境，禁止直接恢复");
+  return restoreValidated(settings.rootDir, dest, manifest, manifest.type === "git-only" ? "" : await find7z(), onLog);
 }
 
 export async function deleteBackup(rootDir: string, backupId: string): Promise<void> {
@@ -560,4 +578,14 @@ function run7z(
     child.on("error", () => resolve(-1));
     child.on("close", (code: number) => resolve(code ?? -1));
   });
+}
+
+function backupIdentity(settings: AppSettings, python: boolean) {
+  return { formatVersion: 2, environmentId: environmentId(settings.rootDir), sourceRoot: settings.rootDir,
+    components: { code: true, python, plugins: false, config: false, excluded: [...EXCLUDE_DIRS, "__pycache__", "*.pyc"] } };
+}
+export async function sha256(path: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest("hex");
 }
