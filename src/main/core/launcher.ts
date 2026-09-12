@@ -18,13 +18,19 @@ export function launch(
   settings: AppSettings,
   mode: "gpu" | "cpu",
   onLog: LogFn
-): { ok: boolean; error?: string } {
+): Promise<{ ok: boolean; error?: string }> {
   const bat = mode === "gpu" ? "run_nvidia_gpu.bat" : "run_cpu.bat";
   const target = join(settings.rootDir, bat);
   onLog("info", `启动 ${bat} ...`);
 
   // spawn cmd.exe 让它去执行 wt.exe（cmd 能正确解析 App Execution Alias）
   // 等价于用户在命令行里输入：wt -p "命令提示符" -d <dir> cmd /k <bat>
+  return new Promise((resolve) => {
+  const fail = (err: Error) => {
+    onLog("error", `启动失败: ${err.message}`);
+    resolve({ ok: false, error: err.message });
+  };
+  try {
   const child = spawn(
     process.env.comspec || "cmd.exe",
     ["/c", "wt.exe", "-p", "命令提示符", "-d", settings.rootDir, "cmd", "/k", target],
@@ -38,11 +44,19 @@ export function launch(
   );
 
   // 关键：监听 error，把启动失败暴露给前端，否则静默吞掉无反馈
-  child.on("error", (err) => {
-    onLog("error", `启动失败: ${err.message}`);
+  child.once("error", fail);
+  // 等待 cmd 完成交接；spawn 成功不代表 wt.exe 可用。
+  child.once("exit", (code, signal) => {
+    if (code !== 0) {
+      fail(new Error(`Windows Terminal 启动命令失败 (${code ?? signal})`));
+      return;
+    }
+    child.unref();
+    onLog("info", "Windows Terminal 启动命令已完成，ComfyUI 就绪状态请查看控制台");
+    resolve({ ok: true });
   });
-
-  child.unref();
-  onLog("info", "已通过 Windows Terminal 启动，ComfyUI 控制台窗口将独立弹出");
-  return { ok: true };
+  } catch (err: any) {
+    fail(err instanceof Error ? err : new Error(String(err)));
+  }
+  });
 }

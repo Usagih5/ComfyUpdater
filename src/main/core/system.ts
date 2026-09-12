@@ -36,7 +36,7 @@ export async function closeComfyUIProcesses(
 // 检测 ComfyUI 是否正在运行：查找可执行文件位于 <rootDir>/python_embeded 的进程。
 // 升级/还原会覆盖 python_embeded 与 site-packages，Windows 会锁定运行中的
 // 可执行文件和已加载的模块，带锁操作会失败甚至产出混合状态，必须提前阻断。
-// 检测失败时放行（fail-open）：不能因为一次探测故障让用户永远无法升级。
+// 检测失败抛错：未知不等于未运行，调用方必须拒绝覆盖/关闭成功的判断。
 export async function isComfyUIRunning(
   rootDir: string
 ): Promise<{ running: boolean; pids: number[] }> {
@@ -44,7 +44,7 @@ export async function isComfyUIRunning(
     // 用 -EncodedCommand 传脚本：嵌套引号经 cmd.exe 转发时会被拆解，
     // 直接 -Command "..." 在 $() 插值处会碎掉（实测确认）
     const script = [
-      `Get-CimInstance Win32_Process -Filter "Name='python.exe' or Name='pythonw.exe'" |`,
+      `$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process -Filter "Name='python.exe' or Name='pythonw.exe'" -ErrorAction Stop |`,
       `ForEach-Object { "$($_.ProcessId)|$($_.ExecutablePath)" }`,
     ].join(" ");
     const encoded = Buffer.from(script, "utf16le").toString("base64");
@@ -57,15 +57,18 @@ export async function isComfyUIRunning(
     const pids: number[] = [];
     for (const line of String(stdout || "").split(/\r?\n/)) {
       const m = line.trim().match(/^(\d+)\|(.+)$/);
-      if (!m) continue;
+      if (!line.trim()) continue;
+      if (!m || !m[2].trim() || !Number.isSafeInteger(Number(m[1])) || Number(m[1]) <= 0) {
+        throw new Error("进程列表不完整或不可读");
+      }
       const exePath = m[2].trim().toLowerCase();
       if (exePath && exePath.startsWith(prefix.toLowerCase() + "\\")) {
         pids.push(Number(m[1]));
       }
     }
     return { running: pids.length > 0, pids };
-  } catch {
-    return { running: false, pids: [] };
+  } catch (err: any) {
+    throw new Error(`无法确认 ComfyUI 进程状态，请重试或检查进程查询权限: ${err?.message || err}`);
   }
 }
 

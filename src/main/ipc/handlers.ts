@@ -135,17 +135,20 @@ async function detectCached(settings: AppSettings): Promise<DetectResult> {
   const now = Date.now();
   if (detectCache && now - detectCache.at < DETECT_TTL) return detectCache.data;
   if (detectInflight) return detectInflight; // 并发去重
-  detectInflight = detector.detect(settings).then((data) => {
-    detectCache = { at: Date.now(), data };
-    detectInflight = null;
+  const request = detector.detect(settings).then((data) => {
+    if (detectInflight === request) detectCache = { at: Date.now(), data };
     return data;
+  }).finally(() => {
+    if (detectInflight === request) detectInflight = null;
   });
-  return detectInflight;
+  detectInflight = request;
+  return request;
 }
 
 // 设置变更后使缓存失效
 function invalidateDetectCache(): void {
   detectCache = null;
+  detectInflight = null;
 }
 
 function makeLogger(channelId: string): LogFn {
@@ -176,8 +179,9 @@ function clearChannel(channelId: string): void {
 export function registerHandlers(): void {
   // 设置
   ipcMain.handle("setSettings", (_e: IpcMainInvokeEvent, s: AppSettings) => {
-    currentSettings = s;
-    settings.saveSettings(currentSettings);
+    const normalized = settings.normalizeSettings(s);
+    settings.saveSettings(normalized);
+    currentSettings = normalized;
     invalidateDetectCache(); // 目录/代理变了，缓存作废
     return true;
   });
@@ -226,12 +230,13 @@ export function registerHandlers(): void {
 
   // 状态快照（复用探测缓存，不再重复跑 torch/git 探测）
   ipcMain.handle("getStatus", async (): Promise<StatusSnapshot> => {
+    const s = currentSettings;
     const [d, backups] = await Promise.all([
-      detectCached(currentSettings),
-      Promise.resolve(backup.readManifests(currentSettings.rootDir)),
+      detectCached(s),
+      Promise.resolve(backup.readManifests(s.rootDir)),
     ]);
     return {
-      rootDir: currentSettings.rootDir,
+      rootDir: s.rootDir,
       currentTag: d.currentTag,
       currentCommit: d.currentCommit,
       torchVersion: d.torchVersion,
@@ -305,6 +310,7 @@ export function registerHandlers(): void {
       // 连"升级前是什么版本"都拿不到，也就无从回滚。
       let before: { tag: string; commit: string } | null = null;
       let backupId: string | null = null;
+      let preservePending = false;
       // 当前阶段：决定 catch 里是否需要回滚代码。
       // 关键：备份/快照阶段代码还没动过，此时中断不应执行任何 git 操作 ——
       // 旧实现无脑回滚（checkout --force + clean -fd），会把用户自己的工作区
@@ -507,9 +513,11 @@ export function registerHandlers(): void {
                 }
               }
             } else {
+              preservePending = true;
               log("warn", "未能获取升级前版本信息，跳过代码回滚");
             }
           } catch (rerr: any) {
+            preservePending = true;
             log("error", `代码回滚失败: ${rerr?.message || rerr}`);
           }
 
@@ -517,14 +525,13 @@ export function registerHandlers(): void {
           // 关键：只还原「本次」创建的备份（backupId）。此前这里读 manifests[0]，
           // 一旦步骤1备份自身失败（backupId 为空）却存在旧备份，就会把旧备份覆盖回去，
           // 造成数据损坏。
-          let restoredFiles = false;
           if (backupId) {
             try {
               log("info", `还原本次备份: ${backupId}`);
               await backup.restoreBackup(s, backupId, log);
-              restoredFiles = true;
               log("warn", "已回滚到升级前状态");
             } catch (rerr: any) {
+              preservePending = true;
               log("error", `备份还原失败: ${rerr?.message || rerr}`);
             }
           } else {
@@ -538,14 +545,13 @@ export function registerHandlers(): void {
           // 否则"还原到升级前"就只对代码成立，依赖环境仍是坏的。
           if (!opts.fullBackup && opts.withDeps) {
             const snap = join(backup.backupRoot(s.rootDir), "_last_freeze.txt");
-            if (restoredFiles) {
-              log("info", "依赖环境已随整目录备份还原，跳过 pip 快照回装");
-            } else if (existsSync(snap)) {
+            if (existsSync(snap)) {
               log("info", "轻量模式：按升级前的 pip 快照回装依赖，还原 Python 环境...");
               try {
                 await pip.installSnapshot(s, snap, log);
                 log("info", "依赖环境已还原到升级前");
               } catch (rerr: any) {
+                preservePending = true;
                 log(
                   "error",
                   `依赖回装失败: ${rerr?.message || rerr}\n` +
@@ -553,6 +559,7 @@ export function registerHandlers(): void {
                 );
               }
             } else {
+              preservePending = true;
               log("warn", `未找到升级前的 pip 快照（${snap}），Python 依赖无法自动还原`);
             }
           }
@@ -570,9 +577,8 @@ export function registerHandlers(): void {
         invalidateDetectCache();
         return { success: false, message: err?.message || "升级失败" };
       } finally {
-        // 走到这里说明本次升级已有明确结论（成功 / 失败已处理 / 中止已清理），
-        // 清除进度文件，避免下次启动误判为「崩溃未完成」。
-        clearPendingUpdate(s.rootDir);
+        // 回滚失败时保留恢复依据，不能把未恢复环境误标为已处理。
+        if (!preservePending) clearPendingUpdate(s.rootDir);
         updateController = null;
         endOp();
         clearChannel("update");
@@ -607,8 +613,8 @@ export function registerHandlers(): void {
   );
 
   // 删除备份
-  ipcMain.handle("deleteBackup", (_e: IpcMainInvokeEvent, backupId: string) => {
-    backup.deleteBackup(currentSettings.rootDir, backupId);
+  ipcMain.handle("deleteBackup", async (_e: IpcMainInvokeEvent, backupId: string) => {
+    await backup.deleteBackup(currentSettings.rootDir, backupId);
     return true;
   });
 
@@ -682,6 +688,9 @@ export function registerHandlers(): void {
           return { success: true, message: "上次升级中断在备份阶段，环境未受影响", skipped: true };
         }
 
+        if (!(await ensureComfyUIClosed(s, log, "还原"))) {
+          return { success: false, message: "无法安全恢复，请先关闭 ComfyUI" };
+        }
         log("warn", `检测到上次升级未完成（阶段: ${pending.phase}），开始恢复到升级前环境...`);
         const ref = pending.beforeCommit;
         if (ref && /^[0-9a-f]{40}$/i.test(ref)) {
@@ -705,32 +714,25 @@ export function registerHandlers(): void {
             }
           }
         } else {
-          log("warn", "上次升级未记录有效 commit，跳过代码回滚");
+          throw new Error("上次升级未记录有效 commit，无法确认恢复完成");
         }
 
         let restoredFiles = false;
         if (pending.backupId) {
-          try {
-            log("info", `还原上次升级的备份: ${pending.backupId}`);
-            await backup.restoreBackup(s, pending.backupId, log);
-            restoredFiles = true;
-          } catch (rerr: any) {
-            log("error", `备份还原失败: ${rerr?.message || rerr}`);
-          }
+          const manifest = backup.readManifests(s.rootDir).find(m => m.id === pending.backupId);
+          if (!manifest) throw new Error("未找到待恢复的备份清单");
+          log("info", `还原上次升级的备份: ${pending.backupId}`);
+          await backup.restoreBackup(s, pending.backupId, log);
+          restoredFiles = manifest.type !== "git-only";
         }
 
         // 轻量模式且未还原出文件时，用 pip 快照把 Python 环境拉回升级前
-        if (!restoredFiles) {
+        if (!restoredFiles && pending.phase === "deps") {
           const snap = join(backup.backupRoot(s.rootDir), "_last_freeze.txt");
-          if (existsSync(snap)) {
-            log("info", "按升级前的 pip 快照回装依赖，还原 Python 环境...");
-            try {
-              await pip.installSnapshot(s, snap, log);
-              log("info", "依赖环境已还原到升级前");
-            } catch (rerr: any) {
-              log("error", `依赖回装失败: ${rerr?.message || rerr}`);
-            }
-          }
+          if (!existsSync(snap)) throw new Error("未找到升级前的 pip 快照，无法恢复 Python 环境");
+          log("info", "按升级前的 pip 快照回装依赖，还原 Python 环境...");
+          await pip.installSnapshot(s, snap, log);
+          log("info", "依赖环境已还原到升级前");
         }
 
         clearPendingUpdate(s.rootDir);

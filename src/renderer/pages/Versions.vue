@@ -28,7 +28,7 @@ const highlightReady = ref(false);
 
 const hasGitRepo = computed(() => !!store.detect?.hasGitRepo);
 const selectedVersionLabel = computed(() => {
-  const v = store.versions.find((x) => x.tag === selected.value);
+  const v = store.currentVersions.find((x) => x.tag === selected.value);
   if (!v) return selected.value || "选择目标版本";
   return `${v.tag}${v.isCurrent ? " (当前)" : ""}${v.isStable ? " · 稳定" : ""}`;
 });
@@ -150,7 +150,7 @@ function versionMeta(v: VersionInfo): string {
 
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase();
-  return store.versions.filter((v) => !q || v.tag.toLowerCase().includes(q));
+  return store.currentVersions.filter((v) => !q || v.tag.toLowerCase().includes(q));
 });
 
 watch(
@@ -190,7 +190,7 @@ async function loadVersions(doFetch: boolean) {
   try {
     store.versions = await invoke("getVersions", doFetch);
     if (!selected.value && store.versions.length) {
-      const stable = store.versions.find((v) => v.isStable && !v.isCurrent);
+      const stable = store.currentVersions.find((v) => v.isStable && !v.isCurrent);
       selected.value = stable?.tag || store.versions[0]?.tag || "";
     }
   } catch (e: any) {
@@ -251,12 +251,10 @@ async function runProtectionCheck() {
   try {
     const res = await invoke("checkProtection");
     // 回写到 detect，让上方的安全结论卡片同步更新
-    store.detect.protectionCheck = res;
-    store.detect.dataDirsProtected = !res.ok
-      ? undefined
-      : res.risky.length > 0
-        ? false
-        : true;
+    if (store.detect) {
+      store.detect.protectionCheck = res;
+      store.detect.dataDirsProtected = !res.ok ? undefined : res.risky.length === 0;
+    }
 
     if (!res.ok) {
       alert(
@@ -266,12 +264,12 @@ async function runProtectionCheck() {
       );
     } else if (res.risky.length > 0) {
       const sample = res.samples?.length
-        ? `\n\n会被删除的文件示例：\n${res.samples.map((s) => "  · " + s).join("\n")}`
+        ? `\n\n可能被删除或覆盖的文件示例：\n${res.samples.map((s: string) => "  · " + s).join("\n")}`
         : "";
       alert(
-        `⚠ 发现风险\n\n以下数据目录未受 .gitignore 保护，升级时会被删除：\n` +
+        `⚠ 发现风险\n\n以下数据目录存在未忽略或已被 Git 跟踪的文件，升级可能删除或覆盖：\n` +
           `  ${res.risky.join("、")}${sample}\n\n` +
-          `请先备份这些目录，或在 ComfyUI 目录的 .gitignore 中补上对应条目。`
+          `请先备份这些目录，再检查 .gitignore 和 Git 跟踪状态；已跟踪文件不能仅靠 .gitignore 保护。`
       );
     } else {
       alert(
@@ -336,7 +334,7 @@ const preChecks = computed<PreCheck[]>(() => {
     out.push({
       level: "block",
       title: "数据目录未受保护，升级可能删除你的文件",
-      detail: "升级会执行 git clean，数据目录依赖 .gitignore 保护。",
+      detail: "请检查 .gitignore 与 Git 跟踪状态；已跟踪的数据可能被版本切换覆盖。",
       checkable: true,
     });
   } else {

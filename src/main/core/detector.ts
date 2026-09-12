@@ -71,10 +71,15 @@ export async function detect(settings: AppSettings): Promise<DetectResult> {
   // 在自检阶段就标出来（版本页会显示为红牌阻断项），而不是等点了升级才报错。
   // 仅作提示，不影响 valid —— 运行中不是环境缺陷，是暂时状态。
   if (result.hasPython) {
-    const run = await isComfyUIRunning(settings.rootDir);
-    result.comfyuiRunning = run.running;
-    if (run.running) {
-      result.issues.push(`⚠ ComfyUI 正在运行 (PID: ${run.pids.join(", ")})，升级/还原前请先关闭 ComfyUI`);
+    try {
+      const run = await isComfyUIRunning(settings.rootDir);
+      result.comfyuiRunning = run.running;
+      if (run.running) {
+        result.issues.push(`⚠ ComfyUI 正在运行 (PID: ${run.pids.join(", ")})，升级/还原前请先关闭 ComfyUI`);
+      }
+    } catch (err: any) {
+      result.comfyuiRunning = undefined;
+      result.issues.push(`ComfyUI 运行状态未知，升级/还原将安全拒绝：${err?.message || err}`);
     }
   }
 
@@ -92,7 +97,7 @@ export async function detect(settings: AppSettings): Promise<DetectResult> {
       result.dataDirsProtected = undefined; // 未知，不谎报安全
     } else if (chk.risky.length > 0) {
       result.issues.push(`⚠ 数据目录未受保护，升级时可能被删除: ${chk.risky.join("、")}`);
-      result.issues.push("   请先在 ComfyUI 目录补好 .gitignore，或手动备份这些目录后再升级");
+      result.issues.push("   请先备份数据，并检查 .gitignore 及 Git 已跟踪文件；已跟踪文件不能仅靠 .gitignore 保护");
       result.dataDirsProtected = false;
     } else {
       result.dataDirsProtected = true;
@@ -132,7 +137,13 @@ export async function checkDataDirProtection(
   const execFileAsync = promisify(execFile);
 
   let stdout = "";
+  let tracked = "";
   try {
+    const files = await execFileAsync("git", ["ls-files", "-z"], {
+      cwd: workDir, encoding: "utf-8", windowsHide: true, timeout: 30_000,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    tracked = String(files.stdout || "");
     const res = await execFileAsync("git", ["clean", "-fd", "--dry-run"], {
       cwd: workDir,
       encoding: "utf-8",
@@ -146,6 +157,13 @@ export async function checkDataDirProtection(
 
   const risky = new Set<string>();
   const samples: string[] = [];
+  for (const path of tracked.split("\0")) {
+    const first = path.split("/")[0];
+    if (DATA_DIRS.includes(first)) {
+      risky.add(first + "/");
+      if (samples.length < 5) samples.push(`[已被 Git 跟踪] ${path}`);
+    }
+  }
   for (const raw of stdout.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;

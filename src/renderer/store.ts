@@ -12,6 +12,8 @@ function loadTheme(): Theme {
   }
 }
 
+let progressGeneration = 0;
+
 export const store = reactive({
   settings: {
     rootDir: "O:\\ComfyUI_cu126",
@@ -25,6 +27,17 @@ export const store = reactive({
   detect: null as DetectResult | null,
   systemInfo: null as SystemInfo | null,
   versions: [] as VersionInfo[],
+  // Detection owns current identity; cached list flags go stale after update/restore.
+  // Tag metadata may be an annotated tag object, not HEAD. Match exact tag names;
+  // only master uses its commit, since describe can return "vX (+N)" on master.
+  get currentVersions(): VersionInfo[] {
+    const current = this.status;
+    if (!current) return this.versions;
+    const exact = this.versions.some((v) => v.tag === current.currentTag && v.tag !== "master");
+    return this.versions.map((v) => ({ ...v, isCurrent: v.tag === current.currentTag ||
+      (!exact && v.tag === "master" && !!v.commit && /^[0-9a-f]{7,40}$/i.test(v.commit) &&
+        current.currentCommit.toLowerCase().startsWith(v.commit.toLowerCase())) }));
+  },
   backups: [] as BackupManifest[],
   logs: [] as LogEntry[],
   currentPage: "dashboard" as "dashboard" | "versions" | "backups" | "settings" | "help",
@@ -86,18 +99,21 @@ export const store = reactive({
     label: "",
   },
   setProgress(percent: number, label: string) {
+    progressGeneration++;
     this.progress.active = true;
     this.progress.percent = Math.max(0, Math.min(100, percent));
     if (label) this.progress.label = label;
   },
   // 进度结束：先停在 100% 停留 1.2s 再隐藏，避免一闪而过根本看不到完成态
   finishProgress() {
+    const generation = ++progressGeneration;
     this.progress.percent = 100;
     setTimeout(() => {
-      this.progress.active = false;
+      if (generation === progressGeneration) this.progress.active = false;
     }, 1200);
   },
   resetProgress() {
+    progressGeneration++;
     this.progress.active = false;
     this.progress.percent = 0;
     this.progress.label = "";

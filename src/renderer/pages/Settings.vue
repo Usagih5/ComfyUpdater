@@ -15,16 +15,25 @@ const searching = ref(false);
 const searchResults = ref<string[]>([]);
 
 async function save() {
-  store.settings.rootDir = rootDir.value.trim();
-  store.settings.proxyHost = proxyHost.value.trim();
-  store.settings.proxyPort = proxyPort.value.trim();
-  store.settings.windowWidth = Math.max(960, Number(windowWidth.value) || 1600);
-  store.settings.windowHeight = Math.max(640, Number(windowHeight.value) || 1200);
-  await invoke("setSettings", { ...store.settings });
-  await invoke("applyWindowSize", store.settings.windowWidth, store.settings.windowHeight);
-  saved.value = true;
-  setTimeout(() => (saved.value = false), 2000);
-  await props.refresh();
+  saved.value = false;
+  try {
+    await invoke("setSettings", {
+      ...store.settings,
+      rootDir: rootDir.value.trim(),
+      proxyHost: proxyHost.value.trim(),
+      proxyPort: proxyPort.value.trim(),
+      windowWidth: Number(windowWidth.value),
+      windowHeight: Number(windowHeight.value),
+    });
+    store.settings = await invoke("getSettings");
+    await invoke("applyWindowSize", store.settings.windowWidth, store.settings.windowHeight);
+    saved.value = true;
+    setTimeout(() => (saved.value = false), 2000);
+    await props.refresh();
+  } catch (e: any) {
+    store.pushLog({ time: "", level: "error", text: `保存设置失败: ${e?.message || e}` });
+    alert(`保存设置失败: ${e?.message || e}`);
+  }
 }
 
 async function autoSearch() {

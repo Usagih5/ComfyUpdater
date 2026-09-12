@@ -4,7 +4,7 @@ import { execFile, spawn, ChildProcess } from "child_process";
 import { AppSettings, BackupManifest } from "../../shared/types.js";
 import { LogFn } from "./env.js";
 import { pythonExe } from "./pip.js";
-import * as git from "./git.js";
+import { safePath as assertSafePath, safeTree, validManifest, validId, safeBackupDir, restoreValidated } from "./backupSafety.js";
 
 // 当前进行中的备份任务（用于中止时清理）
 let activeBackup: { child?: ChildProcess; cwd: string; id: string } | null = null;
@@ -47,7 +47,11 @@ export function manifestPath(rootDir: string): string {
 function parseManifestFile(p: string): BackupManifest[] | null {
   try {
     if (!existsSync(p)) return null;
-    return JSON.parse(readFileSync(p, "utf-8")) as BackupManifest[];
+    assertSafePath(p);
+    const list = JSON.parse(readFileSync(p, "utf-8"));
+    if (!Array.isArray(list) || !list.every(validManifest) ||
+        new Set(list.map((m: BackupManifest) => m.id.toLowerCase())).size !== list.length) return null;
+    return list;
   } catch {
     return null;
   }
@@ -414,7 +418,7 @@ function cleanupActiveBackup(onLog?: LogFn): boolean {
   if (!activeBackup) return true;
   const { cwd, id } = activeBackup;
   try {
-    if (existsSync(cwd)) rmSync(cwd, { recursive: true, force: true });
+    if (existsSync(cwd)) { safeTree(cwd); rmSync(cwd, { recursive: true, force: true }); }
     // manifest 在备份完成时才写入，中止时不会有该 id 记录，无需清理清单
     void id;
     return !existsSync(cwd);
@@ -437,107 +441,23 @@ export class BackupAbortError extends Error {
   }
 }
 
-// 还原整目录备份（不覆盖数据目录）
-export async function restoreBackup(
-  settings: AppSettings,
-  backupId: string,
-  onLog: LogFn
-): Promise<void> {
-  const dest = join(backupRoot(settings.rootDir), backupId);
-  if (!existsSync(dest)) throw new Error("备份不存在");
-
-  // 轻量备份不含文件产物，靠 git 回到记录的 commit 完成还原
+// full 与无 type 的旧备份均要求两个完整归档；git-only 不要求归档。
+export async function restoreBackup(settings: AppSettings, backupId: string, onLog: LogFn): Promise<void> {
+  const dest = safeBackupDir(backupRoot(settings.rootDir), backupId);
   const manifest = readManifests(settings.rootDir).find((m) => m.id === backupId);
-  if (manifest?.type === "git-only") {
-    if (!manifest.comfyuiCommit) {
-      throw new Error("该轻量备份未记录 commit，无法还原");
-    }
-    onLog("info", `轻量备份：切换回 ${manifest.comfyuiTag} (${manifest.comfyuiCommit.slice(0, 8)}) ...`);
-    await git.checkoutRef(settings, manifest.comfyuiCommit, onLog);
-    onLog("warn", "轻量备份只还原代码，Python 依赖需手动处理（可用 pip 快照重装）");
-    onLog("info", "轻量还原完成");
-    return;
-  }
-
-  const sevenZip = await find7z();
-  const comfyArc = join(dest, "ComfyUI.7z");
-  const pyArc = join(dest, "python_embeded.7z");
-
-  const progress = (percent: number, label: string) => {
-    onLog("progress", `${Math.max(0, Math.min(100, Math.round(percent)))}|${label}`);
-  };
-
-  progress(0, "准备还原");
-
-  // 还原 ComfyUI 代码（归档根即为 ComfyUI，需解压到 rootDir 而非 rootDir/ComfyUI，否则会嵌套一层）
-  if (existsSync(comfyArc)) {
-    onLog("info", "还原 ComfyUI 代码...");
-    const code = await run7z(
-      sevenZip,
-      "x",
-      [comfyArc, `-o${settings.rootDir}`, "-y", "-bsp1"],
-      onLog,
-      undefined,
-      (p) => progress(p * 0.3, "还原 ComfyUI 代码")
-    );
-    if (code !== 0) throw new Error("ComfyUI 还原失败");
-  }
-  // 还原 python 依赖（归档根为 python_embeded，解压到 rootDir）
-  if (existsSync(pyArc)) {
-    progress(30, "还原 python 依赖");
-    onLog("info", "还原 python 依赖...");
-    const code = await run7z(
-      sevenZip,
-      "x",
-      [pyArc, `-o${settings.rootDir}`, "-y", "-bsp1"],
-      onLog,
-      undefined,
-      (p) => progress(30 + p * 0.7, "还原 python 依赖")
-    );
-    if (code !== 0) throw new Error("python 依赖还原失败");
-  }
-
-  // 解压只能「覆盖」文件，无法删除备份之后新增的文件，也不会移动 git HEAD。
-  // 实测后果有三：
-  //   1) 新版独有的文件残留，还原结果是「旧版 + 新版残留」的混合体；
-  //   2) 磁盘是旧版代码而 git 索引仍是新版，git status 一片脏；
-  //   3) 之后若再升级，switchTo 的 stash 会把刚还原的内容压进 stash 栈再切走，
-  //      等于「还原了个寂寞」——还原结果被静默丢弃。
-  // 因此解压后把代码切回备份时记录的 commit：由 git 删除残留文件并对齐索引。
-  // 这里不 clean，以保留用户自行放置的未跟踪文件。
-  await alignGitToBackupCommit(settings, manifest, onLog);
-
-  progress(100, "还原完成");
-  onLog("info", "整目录还原完成");
-}
-
-// 把工作区代码切回备份记录的 commit，使 git 索引与磁盘文件重新对齐。
-// 失败一律降级为 warn —— 文件本身已还原成功，只是版本信息不同步。
-async function alignGitToBackupCommit(
-  settings: AppSettings,
-  manifest: BackupManifest | undefined,
-  onLog: LogFn
-): Promise<void> {
-  const commit = manifest?.comfyuiCommit;
-  // 无 git 的环境（如 zip 版未初始化仓库）记录的是 "unknown"，跳过即可
-  if (!commit || !/^[0-9a-f]{40}$/i.test(commit)) {
-    onLog("warn", "该备份未记录有效 commit，跳过 git 版本对齐（新版残留文件需手动清理）");
-    return;
-  }
-  try {
-    onLog("info", `对齐 git 版本到备份时记录的 ${commit.slice(0, 8)} ...`);
-    await git.checkoutRef(settings, commit, onLog);
-  } catch (e: any) {
-    // commit 不在仓库中（如重装过环境）时降级，不阻断还原结果
-    onLog("warn", `git 版本对齐失败，文件已还原但版本信息未同步: ${e?.message || e}`);
-  }
+  if (!manifest || !existsSync(dest)) throw new Error("备份不存在或 manifest 无有效归属记录");
+  await restoreValidated(settings.rootDir, dest, manifest, manifest.type === "git-only" ? "" : await find7z(), onLog);
 }
 
 export async function deleteBackup(rootDir: string, backupId: string): Promise<void> {
-  const dir = join(backupRoot(rootDir), backupId);
-  if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
-  const list = readManifests(rootDir).filter((m) => m.id !== backupId);
-  writeManifests(rootDir, list);
+  const dir = safeBackupDir(backupRoot(rootDir), backupId);
+  if (isMainManifestBroken(rootDir)) throw new Error("主 manifest 不健康，拒绝删除");
+  const list = readManifests(rootDir);
+  if (!list.some((m) => m.id === backupId)) throw new Error("未知备份 ID，拒绝删除");
+  assertSafePath(manifestPath(rootDir) + ".tmp");
+  assertSafePath(manifestPath(rootDir) + ".bak");
+  if (existsSync(dir)) { safeTree(dir); rmSync(dir, { recursive: true }); }
+  writeManifests(rootDir, list.filter((m) => m.id !== backupId));
 }
 
 // 扫描「孤儿备份」：磁盘上有 bk_ 目录、但 manifest 里没有登记。
@@ -571,7 +491,8 @@ export async function listOrphanBackups(
   for (const e of entries) {
     // 三重保险，避免误删：必须是目录、必须是 bk_ 前缀、必须不在 manifest 中
     if (!e.isDirectory()) continue;
-    if (!e.name.startsWith("bk_")) continue;
+    if (!validId(e.name)) continue;
+    try { safeTree(safeBackupDir(root, e.name)); } catch { continue; }
     if (known.has(e.name)) continue;
     out.push({ id: e.name, sizeBytes: await dirSize(join(root, e.name)) });
   }
@@ -636,6 +557,7 @@ function run7z(
 
     child.stdout?.on("data", (d: Buffer) => handle(d, "info"));
     child.stderr?.on("data", (d: Buffer) => handle(d, "error"));
+    child.on("error", () => resolve(-1));
     child.on("close", (code: number) => resolve(code ?? -1));
   });
 }
