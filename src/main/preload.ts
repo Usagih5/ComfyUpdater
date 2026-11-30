@@ -1,14 +1,36 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent } from "electron";
+import type { RepairPreview, RepairState, RepairOptions } from './core/migrationRepair.js';
+import type { CleanupProgress, CleanupPreview, CleanupResult } from '../shared/cleanup.js';
+type MigrationRecord = Record<string, unknown>;
+const repairApi = {
+  cleanupState: ():Promise<CleanupProgress|null> => ipcRenderer.invoke('beta','migrate','cleanupState',[]),
+  previewCleanup: (operationId?:string):Promise<CleanupPreview> => ipcRenderer.invoke('beta','migrate','previewCleanup',operationId === undefined ? [] : [operationId]),
+  executeCleanup: (token:string,operationId?:string):Promise<CleanupResult> => ipcRenderer.invoke('beta','migrate','executeCleanup',operationId === undefined ? [token] : [token,operationId]),
+  recoverPreview: ():Promise<{token:string;targetRoot:string;allowed:boolean;blocked:string[];verifiedFiles:number}> => ipcRenderer.invoke('beta','migrate','recoverPreview',[]),
+  recoverExecute: (token:string,name:string,tag:'stable'|'experimental'):Promise<MigrationRecord> => ipcRenderer.invoke('beta','migrate','recoverExecute',[token,name,tag]),
+  repairPreview: (workspaceId:string):Promise<RepairPreview> => ipcRenderer.invoke('beta','migrate','repairPreview',[workspaceId]),
+  repairExecute: (token:string, options:RepairOptions):Promise<RepairState> => ipcRenderer.invoke('beta','migrate','repairExecute',[token,options]),
+  repairState: ():Promise<RepairState|null> => ipcRenderer.invoke('beta','migrate','repairState',[]),
+  repairCancel: (id:string):Promise<RepairState> => ipcRenderer.invoke('beta','migrate','repairCancel',[id]),
+};
 
 const namespace = (name: string, methods: readonly string[]) => Object.fromEntries(methods.map(method => [method, (...args: unknown[]) => ipcRenderer.invoke('beta', name, method, JSON.parse(JSON.stringify(args)))]));
 const api = {
+  onCleanupProgress: (callback: (progress: CleanupProgress) => void) => {
+    const listener = (_event: IpcRendererEvent, progress: CleanupProgress) => callback(progress);
+    ipcRenderer.on('progress:cleanup', listener);
+    return () => { ipcRenderer.removeListener('progress:cleanup', listener); };
+  },
   nodes: namespace('nodes', ['list','preview','apply','records','pending','restore','jointMetadata','notes','setNote','openDirectory','jointPreflight']),
   workflows: namespace('workflows', ['analyze','installBatch','batchState','cancelBatch']),
-  workspaces: namespace('workspaces', ['list','register','previewSwitch','switchTo','relocate','previewClone','clone']),
+  workspaces: namespace('workspaces', ['list','register','previewSwitch','switchTo','relocate','unregister','previewClone','clone']),
   models: namespace('models', ['scan','metadata','hash','notes','setNote','previewTrash','trash','openDirectory']),
   modelPaths: namespace('modelPaths', ['preview','exportConfig','activate','deactivate']),
   resources: namespace('resources', ['load','search','refresh','components','getMirror','saveMirror']),
   snapshots: namespace('snapshots',['create','restore','recover','list','records','pending','verify','importBackup','listImports']),
+  migrate: { ...namespace('migrate', ['state','validatePackage','plan','updatePlan','execute','nodeDeps','verify','materialize','discard','torchUpgradePreview','torchUpgrade']), ...repairApi },
+  pickPath: (mode: "file" | "directory", options?: { title?: string; defaultPath?: string; filters?: { name: string; extensions: string[] }[] }) =>
+    ipcRenderer.invoke("pickPath", mode, options),
   integration: namespace('integration', ['state']),
   getAcceptanceMode: (): Promise<{ enabled: boolean; root: string }> => ipcRenderer.invoke("getAcceptanceMode"),
   setSettings: (s: any) => ipcRenderer.invoke("setSettings", s),
@@ -89,6 +111,31 @@ const api = {
     };
     ipcRenderer.on("versionSize", listener);
     return () => ipcRenderer.removeListener("versionSize", listener);
+  },
+
+  // 迁移进度推送（主进程 webContents.send('progress:migrate')，渲染层被动收，无需订阅握手）
+  // 阶段：scan 统计源环境 / archive 校验安装包 / preflight 预检 / extract 解压 / copy 复制 / deps 装依赖
+  onMigrateProgress: (
+    cb: (p: {
+      stage: "scan" | "archive" | "preflight" | "extract" | "copy" | "deps";
+      percent: number;
+      label: string;
+      copiedBytes: number;
+      totalBytes: number;
+      detail?: string;
+    }) => void
+  ) => {
+    type MigrationProgressPayload = {
+      stage: "scan" | "archive" | "preflight" | "extract" | "copy" | "deps";
+      percent: number;
+      label: string;
+      copiedBytes: number;
+      totalBytes: number;
+      detail?: string;
+    };
+    const listener = (_e: IpcRendererEvent, payload: MigrationProgressPayload) => cb(payload);
+    ipcRenderer.on("progress:migrate", listener);
+    return () => ipcRenderer.removeListener("progress:migrate", listener);
   },
 };
 

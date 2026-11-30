@@ -96,6 +96,14 @@ export function createWorkspaceService(options: { registryPath: string; fs?: Wor
     const s = await list(); if (s.activeId !== expectedActiveId) throw new Error('切换预览已过期');
     const w = find(s, id); await validateWorkspace(w.rootDir, fs); s.activeId = id; await save(s); return w;
   }); }
+  async function unregister(id: string, expectedActiveId: string | null) { return mutate(async () => {
+    const s = await list(); if (s.activeId !== expectedActiveId) throw new Error('登记列表已变化，请刷新后重试');
+    const w = find(s, id);
+    if (s.activeId === id) throw new Error('不能取消当前正在使用的环境；请先切换到其他环境');
+    if (s.transactions.some(t => t.status !== 'complete' && t.sourceId === id)) throw new Error('该环境存在未完成的克隆任务');
+    s.workspaces = s.workspaces.filter(x => x.id !== id);
+    await save(s); return w;
+  }); }
   async function relocate(id: string, expectedOldPath: string, newPath: string) { return mutate(async () => {
     const s = await list(), w = find(s, id); if (w.rootDir !== expectedOldPath) throw new Error('来源路径已经变化，请重新确认');
     const root = await validateWorkspace(newPath, fs); unique(s, root, id);
@@ -155,6 +163,6 @@ export function createWorkspaceService(options: { registryPath: string; fs?: Wor
       s.workspaces.push(w); record.status = 'complete'; await save(s); return w;
     } catch (e) { s.workspaces = s.workspaces.filter(w => pathKey(w.rootDir) !== pathKey(p.target)); record.status = 'failed'; record.error = String(e); await save(s); throw e; }
   }); }
-  return { list, register, previewSwitch, switchTo, relocate, previewClone, clone };
+  return { list, register, previewSwitch, switchTo, relocate, unregister, previewClone, clone };
 }
 export type WorkspaceService = ReturnType<typeof createWorkspaceService>;

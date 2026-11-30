@@ -97,7 +97,7 @@ app.whenReady().then(async () => {
     production!.registerHandlers();
     const runtime = await import("./ipc/runtimeHandlers.js");
     production!.setRuntimeActivity(() => runtime.managedRuntime.hasRunning());
-    const beta = (await import('./ipc/betaHandlers.js')).registerBetaHandlers();
+    const beta = await (await import('./ipc/betaHandlers.js')).registerBetaHandlers();
     runtime.registerRuntimeHandlers(production!.runtimeRoot, production!.runtimeGuard, production!.withEnvironmentExclusive, beta.launchArgs);
     for (const name of ["launch", "stopComfyUI", "getLaunchState"]) ipcMain.removeHandler(name);
     ipcMain.handle("launch", async (_e, mode) => production!.withEnvironmentExclusive(async () => {

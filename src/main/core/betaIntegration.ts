@@ -1,4 +1,9 @@
+import type { CleanupProgress } from '../cleanupTypes.js';
+import { createMigrationCleanupService } from './migrationCleanup.js';
+import { unlink } from 'node:fs/promises';
 import { environmentBackupRoot } from './environment.js';
+import { createMigrationRepairService } from './migrationRepair.js';
+import type { RepairRuntime, RepairOptions } from './migrationRepair.js';
 import { createSnapshotIntegration } from './snapshotIntegration.js';
 import { createWorkflowBatchService } from './workflowBatch.js';
 import { mkdir, readFile, lstat, copyFile } from 'node:fs/promises';
@@ -8,11 +13,16 @@ import { createHash } from 'node:crypto';
 import { createNodeManagementService } from './nodeManager.js';
 import type { NodeDependencies, NodeRequest } from './nodeManager.js';
 import { createWorkspaceService, pathKey, writeManagedJson } from './workspaces.js';
+import { createMigrationService, assertMigrationOwnership, captureMigrationRecoveryPoint } from './environmentMigrate.js';
+import type { MigrationCommand, MigrationProgress, MigrationRuntime } from './environmentMigrate.js';
+export type { MigrationRecord } from './environmentMigrate.js';
 import { createModelService } from './models.js';
 import { createModelPathService } from './modelPaths.js';
 import { createResourceIntegration } from './resourceIntegration.js';
 import { normalizeRepo } from './extensionCatalog.js';
 import type { MetadataTransport } from './resourcePolicy.js';
+
+type MigrationExecutorImpl = { execute(command: MigrationCommand): Promise<{ stdout: string }> };
 
 export interface BetaIntegrationOptions {
   mode: 'production' | 'isolated'; directory: string;
@@ -24,6 +34,14 @@ export interface BetaIntegrationOptions {
   authorizePath(path: string): Promise<string>;
   confirm(title: string, detail: string): Promise<boolean>;
   executor?(root: string, store: string): Pick<NodeDependencies, 'execute' | 'python'>;
+  sevenZip?: string;
+  migrationExecutor?(root: string, indexUrl?: string): MigrationExecutorImpl | undefined;
+  migrationRuntime?: MigrationRuntime;
+  cleanupProgress?(progress: CleanupProgress): void;
+  cleanupTargetStopped?(root: string): Promise<boolean>;
+  repairRuntime?: RepairRuntime;
+  migrationProgress?(progress: MigrationProgress): void;
+  fetchJson?(url: string): Promise<any>;
   transport?: MetadataTransport;
   validateArchive?(file:string,root:'ComfyUI'|'python_embeded'):Promise<void>;
   trash?(file: string): Promise<void>;
@@ -32,12 +50,13 @@ export interface BetaIntegrationOptions {
 export const BETA_METHODS = {
   nodes: ['list', 'preview', 'apply', 'records', 'pending', 'restore', 'jointMetadata', 'notes', 'setNote', 'openDirectory', 'jointPreflight'],
   workflows: ['analyze', 'installBatch', 'batchState', 'cancelBatch'],
-  workspaces: ['list', 'register', 'previewSwitch', 'switchTo', 'relocate', 'previewClone', 'clone'],
+  workspaces: ['list', 'register', 'previewSwitch', 'switchTo', 'relocate', 'unregister', 'previewClone', 'clone'],
   models: ['scan', 'metadata', 'hash', 'notes', 'setNote', 'previewTrash', 'trash', 'openDirectory'],
   modelPaths: ['preview', 'exportConfig', 'activate', 'deactivate'],
   resources: ['load', 'search', 'refresh', 'components', 'getMirror', 'saveMirror'],
   snapshots: ['create','restore','recover','list','records','pending','verify','importBackup','listImports'],
   integration: ['state'],
+  migrate: ['cleanupState', 'previewCleanup', 'executeCleanup', 'recoverPreview', 'recoverExecute', 'repairPreview', 'repairExecute', 'repairState', 'repairCancel', 'state', 'validatePackage', 'plan', 'updatePlan', 'execute', 'nodeDeps', 'verify', 'materialize', 'discard', 'torchUpgradePreview', 'torchUpgrade'],
 } as const;
 
 // Shared business composition: no Electron imports, default network executors or settings reads.
@@ -48,6 +67,19 @@ export function createBetaIntegration(o: BetaIntegrationOptions) {
   const approvedPaths = new Set<string>();
   const model = createModelService({ notesPath: join(o.directory, 'model-notes.json'), trash: o.trash });
   const paths = createModelPathService();
+  const migration = createMigrationService({
+    root: o.root, authorizePath: o.authorizePath, assertStopped: o.assertStopped,
+    confirm: (title: string, detail: unknown) => o.confirm(title, typeof detail === 'string' ? detail : JSON.stringify(detail, null, 2)),
+    recordPath: join(o.directory, 'migration.json'),
+    sevenZip: o.sevenZip,
+    executor: o.migrationExecutor,
+    runtime: o.migrationRuntime,
+    onProgress: o.migrationProgress,
+    fetchJson: o.fetchJson,
+    registerWorkspace: input => workspace.register(input),
+  });
+  const cleanup = createMigrationCleanupService({ record:migration.state, clearRecord:()=>unlink(join(o.directory,'migration.json')), root:o.root, registry:workspace.list, assertIdle:async()=>{ if(switchingError || (await allPending()).length) throw Error(switchingError || 'Pending recovery blocks cleanup'); }, targetStopped:o.cleanupTargetStopped, exclusive:work=>o.exclusive(work), confirm:o.confirm, trash:o.trash, onProgress:o.cleanupProgress });
+  const repair = createMigrationRepairService({ record: migration.state, workspaces: workspace.list, authorizePath: o.authorizePath, exclusive: work => o.exclusive(async () => { if (switchingError || (await allPending()).length) throw Error(switchingError || 'Pending recovery blocks repair'); return work(); }), assertStopped:o.assertStopped, confirm:o.confirm, runtime:o.repairRuntime, guard:assertMigrationOwnership, prepare:async record => { await assertMigrationOwnership(record); const point=await captureMigrationRecoveryPoint(record.targetRoot,record.targetRoot,()=>assertMigrationOwnership(record)); return point.directory; } });
   const configFileFor = (root:string) => join(environmentBackupRoot(root),'launch-config.json');
   const exportedConfigs = new Map<string, { root: string; sha256: string }>();
   let switchingError = '';
@@ -157,6 +189,7 @@ export function createBetaIntegration(o: BetaIntegrationOptions) {
         catch (error) { try { await o.setRoot(old); } catch { switchingError = '环境切换回退失败，禁止变更与启动；请检查 settings 与注册表'; } throw error; }
       }),
       relocate: (id: string, old: string, target: string) => mutate(async () => { const state = await workspace.list(); if (state.activeId === id || pathKey(resolve(old)) === pathKey(resolve(o.root()))) throw new Error('不能重定位当前环境；先切换至其他环境'); await o.authorizePath(target); await confirm('确认此路径确属原环境（不导入备份）', { id, old, target }); return workspace.relocate(id, old, target); }),
+      unregister: (id: string, expected: string | null) => mutate(async () => { const state = await workspace.list(); const target = state.workspaces.find(w => w.id === id); if (!target) throw new Error('未知环境'); await o.authorizePath(target.rootDir); await confirm('确认取消登记（只移除登记记录，不删除任何文件）', target); return workspace.unregister(id, expected); }),
       previewClone: (id: string, target: string) => mutate(async () => { await o.authorizePath(target); return workspace.previewClone(id, target); }),
       clone: (id: string, target: string, token: string, name: string) => mutate(async () => { await o.authorizePath(target); const preview = await workspace.previewClone(id, target); await confirm('确认创建实验副本', preview); return workspace.clone(id, target, token, name); }),
     },
@@ -179,6 +212,32 @@ export function createBetaIntegration(o: BetaIntegrationOptions) {
     resources: { getMirror: resources.getMirror, saveMirror: (input: {enabled:boolean;prefix:string}) => mutate(() => resources.saveMirror(input)), load: resources.load, search: resources.search, refresh: async () => { await init(); return resources.refresh(); }, components: async () => ({ items: [], message: '无可用兼容项：尚无已审查 wheel、完整兼容矩阵、SHA256 与许可资料。安装未开放。' }) },
     snapshots: snapshots.api,
     integration: { state: async () => ({ root: o.root(), pending: await allPending(), error: switchingError }) },
+    migrate: {
+      cleanupState: async () => cleanup.cleanupState(),
+      previewCleanup: cleanup.previewCleanup,
+      executeCleanup: cleanup.executeCleanup,
+      repairPreview: repair.preview,
+      repairExecute: (token:string, options:RepairOptions) => repair.execute(token,options),
+      repairState: repair.state,
+      repairCancel: repair.cancel,
+      recoverPreview: () => mutate(() => migration.recoverPreview()),
+      recoverExecute: (token:string,name:string,tag:'stable'|'experimental') => mutate(() => migration.recoverExecute(token,name,tag)),
+      state: () => migration.state(),
+      discard: () => mutate(async () => migration.discard()),
+      validatePackage: (file: string) => migration.validatePackage(file),
+      plan: (file: string, target: string, options: { models: 'reference' | 'copy' | 'skip'; extraDirs?: string[] }) => mutate(async () => {
+        // 计划预览在页面内的「迁移计划预览」面板展示并由「确认执行迁移」按钮确认，不再弹原生 JSON 对话框
+        const preview = await migration.plan(file, target, options);
+        return migration.commitPlan(preview.token);
+      }),
+      updatePlan: (token: string, options: { models: 'reference' | 'copy' | 'skip'; extraDirs?: string[] }) => mutate(() => migration.updatePlan(token, options)),
+      execute: (token: string, name: string, tag: 'stable' | 'experimental') => mutate(async () => migration.execute(token, name, tag)),
+      nodeDeps: async (_workspaceId: string, _options: { pipIndexUrl?: string; installScripts?: string[] }) => { throw Error('Legacy dependency execution disabled; use repairPreview / repairExecute (wheel-only, no install.py)'); },
+      verify: async (_workspaceId: string, _port: number) => { throw Error('Legacy verification disabled; use explicitly authorized repairPreview / repairExecute'); },
+      materialize: (workspaceId: string, categories: string[]) => mutate(async () => migration.materialize(workspaceId, categories)),
+      torchUpgradePreview: (targetRoot: string, packagePath: string, kind: 'archive' | 'directory') => migration.torchUpgradePreview(targetRoot, packagePath, kind),
+      torchUpgrade: (targetRoot: string, pins: string[], indexUrl: string) => mutate(async () => migration.torchUpgrade(targetRoot, pins, indexUrl)),
+    },
   };
   return { api, pending: allPending, launchArgs,
     async invoke(namespace: string, method: string, args: unknown[]) {

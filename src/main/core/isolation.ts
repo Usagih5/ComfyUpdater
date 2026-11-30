@@ -57,6 +57,15 @@ export function createIsolatedApi(root: string) {
     transport: async () => { throw new Error('ISOLATED: offline metadata fixture, no real network'); },
     executor: () => ({ execute: async () => { throw new Error('ISOLATED: fake executor denies installation'); } }),
   });
+  const rawBetaInvoke = beta.invoke.bind(beta);
+  beta.invoke = (namespace: string, method: string, args: unknown[]) => {
+    console.log('[BETA-CALL]', namespace, method);
+    const result = rawBetaInvoke(namespace, method, args);
+    if (result && typeof (result as Promise<unknown>).then === 'function') {
+      (result as Promise<unknown>).then(() => console.log('[BETA-DONE]', namespace, method), e => console.log('[BETA-REJECT]', namespace, method, String(e).slice(0, 160)));
+    }
+    return result;
+  };
   return (channel: string, ...args: any[]): any => {
     // Revalidate before every call, including after potential external fixture changes.
     assertInside(root, fixture);

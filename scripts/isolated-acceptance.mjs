@@ -48,10 +48,11 @@ async function run(file, args, cwd = repo) {
 try {
   // Compile directly into this run. Never clean/reuse the repository's dist outputs.
   const tsc = require.resolve('typescript/bin/tsc');
-  await run(process.execPath, [tsc, '-p', resolve(repo, 'tsconfig.node.json'), '--outDir', join(root, 'dist-main')]);
-  await run(process.execPath, [tsc, '-p', resolve(repo, 'tsconfig.preload.json'), '--outDir', join(root, 'dist-main/main')]);
-  // Sandboxed preload needs CJS even though the main package uses ESM.
+  // Preload type imports can emit transitive CommonJS dependencies. Compile it
+  // first, preserve the CJS entry, then let main restore ESM dependencies.
+  await run(process.execPath, [tsc, '-p', resolve(repo, 'tsconfig.preload.json'), '--outDir', join(root, 'dist-main')]);
   copyFileSync(join(root, 'dist-main/main/preload.js'), join(root, 'dist-main/main/preload.cjs'));
+  await run(process.execPath, [tsc, '-p', resolve(repo, 'tsconfig.node.json'), '--outDir', join(root, 'dist-main')]);
   await run(process.execPath, [resolve(repo, 'node_modules/vite/bin/vite.js'), 'build', '--outDir', join(root, 'dist-renderer'), '--emptyOutDir']);
   await run(require('electron'), [root, '--isolated-acceptance', `--user-data-dir=${join(root, 'userData')}`, `--disk-cache-dir=${join(root, 'cache')}`, ...(process.argv.includes('--smoke') ? ['--acceptance-smoke'] : [])], root);
   if (process.argv.includes('--smoke') && !readFileSync(join(root, 'logs/ready.log'), 'utf8').includes('ISOLATED_SMOKE_OK')) throw new Error('Renderer IPC smoke did not pass');

@@ -1,4 +1,14 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';
+import {statusLabel} from '../src/renderer/managementPresentation.ts';
+import {readFileSync} from 'node:fs';
+test('unmanaged runtime is translated and presented as neutral, while failures remain alerts',()=>{
+  assert.equal(statusLabel('unmanaged'),'无受管实例');
+  assert.equal(statusLabel('failed'),'失败');
+  assert.equal(statusLabel(undefined),'尚未读取');
+  assert.equal(statusLabel('future-state'),'future-state');
+  const template=readFileSync(new URL('../src/renderer/components/RuntimePanel.vue',import.meta.url),'utf8');
+  assert.ok(template.includes(':role="state.state === \'unmanaged\' ? \'status\' : \'alert\'"'));
+});
 import {LaunchProfiles,environmentKey,validateProfile,redact} from '../src/main/core/launchProfiles.ts';import {ManagedRuntime} from '../src/main/core/managedRuntime.ts';
 test('profile CRUD persists selection and isolates environments',()=>{const root=mkdtempSync(join(tmpdir(),'comfyup-profile-'));try{const store=new LaunchProfiles(join(root,'profiles'));const env=join(root,'A'),other=join(root,'B');const p={...store.list(env).profiles[0],id:'custom',name:'中文 with spaces',port:8299};store.change(env,'save',p);assert.equal(new LaunchProfiles(join(root,'profiles')).list(env).selected,'custom');store.change(env,'select','cpu');assert.equal(store.list(env).selected,'cpu');store.change(env,'delete','custom');assert.equal(store.list(env).profiles.length,2);assert.equal(store.list(other).selected,'gpu');assert.throws(()=>store.change(other,'save',p),/所属环境/);}finally{rmSync(root,{recursive:true,force:true});}});
 test('reject unsafe, contradictory, and unknown version-independent arguments',()=>{const env=environmentKey('fixture');const p={id:'test',environmentId:env,name:'test',mode:'gpu',port:8188,extraArgs:[]};for(const extraArgs of [['--listen','0.0.0.0'],['--port=1'],['& calc'],['--lowvram','--highvram']])assert.throws(()=>validateProfile({...p,extraArgs},env));assert.throws(()=>validateProfile({...p,port:NaN},env));});

@@ -22,11 +22,17 @@ export const EXCLUDE_DIRS = ["models", "output", "input", "custom_nodes", "user"
 
 // 探测 7z 可执行文件（异步，避免 execFileSync 阻塞主进程事件循环）
 async function find7z(): Promise<string> {
-  const candidates = [
+  return (await findSevenZip()) ?? "7z";
+}
+
+// 返回可用的 7z 路径；确实找不到返回 null，由调用方给出可操作提示。
+export async function findSevenZip(): Promise<string | null> {
+  const candidates: string[] = [
     "7z",
     "C:\\Program Files\\7-Zip\\7z.exe",
     "C:\\Program Files (x86)\\7-Zip\\7z.exe",
   ];
+  if (process.env.LOCALAPPDATA) candidates.push(join(process.env.LOCALAPPDATA, "Programs", "7-Zip", "7z.exe"));
   for (const c of candidates) {
     const ok = await new Promise<boolean>((resolve) => {
       try {
@@ -39,7 +45,7 @@ async function find7z(): Promise<string> {
     });
     if (ok) return c;
   }
-  return "7z";
+  return null;
 }
 
 export function manifestPath(rootDir: string): string {

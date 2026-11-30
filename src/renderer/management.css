@@ -1,0 +1,160 @@
+/* Management-only presentation. Existing tabs and the background stage are untouched. */
+.management { max-width:1152px; margin:auto; padding:24px 0; color:rgb(var(--c-paper)); }
+.management .management-header { margin-bottom:24px; }
+.management h1 { font-size:26px; font-weight:700; letter-spacing:-.025em; }
+.management h2 { font-size:16px; font-weight:600; color:rgb(var(--c-paper)); }
+.management h3 { font-size:14px; font-weight:600; color:rgb(var(--c-paper)); }
+.management p, .management li { font-size:13px; line-height:1.8; color:rgb(var(--c-paper-faint)); overflow-wrap:anywhere; }
+.management small { font-size:11px; color:rgb(var(--c-paper-faint)); }
+.management .management-tabs { display:flex; gap:6px; overflow-x:auto; padding:6px; margin-bottom:24px; border:1px solid rgb(var(--c-hairline)/.14); border-radius:24px; background:rgb(var(--c-paper)/.03); }
+.management .management-tabs button { flex:0 0 auto; white-space:nowrap; border-color:transparent; }
+.management .management-tabs button[aria-selected=true] { background:transparent; color:rgb(var(--c-void)); }
+.management .management-content { min-width:0; }
+.management .manage-page { display:grid; gap:20px; padding:0; min-width:0; }
+.management .manage-heading { display:grid; gap:6px; }
+.management .manage-heading h1, .management .manage-heading h2 { font-size:20px; }
+.management .manage-card, .management article, .management aside, .management .preview, .management .record { min-width:0; padding:24px; border:1px solid rgb(var(--c-hairline)/.14); border-radius:24px; background:rgb(var(--c-paper)/.05); }
+.management .manage-card { display:grid; gap:16px; align-content:start; }
+.management article, .management aside, .management .record { margin:12px 0; }
+.management .section-heading { display:flex; align-items:center; gap:12px; margin-bottom:2px; }
+.management .section-number { color:rgb(var(--accent)); font:12px 'JetBrains Mono', monospace; letter-spacing:.1em; }
+.management .manage-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.management button:not(.version-select-trigger) { padding:10px 18px; min-height:38px; border:1px solid rgb(var(--c-hairline)/.2); border-radius:999px; font-size:12px; font-weight:500; line-height:1.4; background:transparent; color:rgb(var(--c-paper)); cursor:pointer; transition:background-color .2s,border-color .2s; }
+.management button:not(.version-select-trigger):hover { background:rgb(var(--c-paper)/.08); border-color:rgb(var(--accent)/.5); }
+.management button.manage-primary { background:rgb(var(--c-paper)); color:rgb(var(--c-void)); border-color:transparent; }
+/* 主按钮悬停保持白底：通用 :hover 规则特异性更高，会把白底覆盖成暗底 + accent 边框 */
+.management button.manage-primary:hover { background:rgb(var(--c-paper)); color:rgb(var(--c-void)); border-color:transparent; }
+.management button.manage-danger { color:#f87171; border-color:rgb(248 113 113/.35); }
+/* 02 卡片的环境目录胶囊：一比一复刻设置页检测胶囊（32px 圆角胶囊，悬停白/10 底）。
+   ✓ = 已登记、+ = 未登记；悬停已登记胶囊时在路径后方浮现切换 / 删除小图标，不悬停不出现。 */
+.management .chip-pill { display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 12px; max-width:100%; border-radius:999px; font-size:11px; background:transparent; cursor:pointer; transition:background-color .2s; }
+.management .chip-pill:hover { background:rgb(var(--c-paper)/.1); }
+.management .chip-actions { display:none; align-items:center; gap:2px; flex-shrink:0; }
+.management .chip-pill:hover .chip-actions { display:inline-flex; animation:chip-actions-in .18s ease-out; }
+@keyframes chip-actions-in { from { opacity:0; transform:translateX(-3px); } }
+.management button.chip-icon { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; min-height:24px; padding:0; border-color:transparent; border-radius:999px; gap:0; }
+.management button.chip-icon:hover { background:rgb(var(--c-paper)/.14); border-color:transparent; }
+.management button:disabled { opacity:.4; cursor:not-allowed; }
+.management :is(button,input,textarea,select,summary):focus-visible { outline:2px solid rgb(var(--accent)); outline-offset:3px; }
+.management label { display:flex; flex-direction:column; gap:8px; min-width:0; font-size:12px; color:rgb(var(--c-paper-faint)); }
+.management label:has(input[type=checkbox]) { flex-direction:row; align-items:center; line-height:1.7; }
+.management input:not([type=checkbox]), .management select, .management textarea { width:100%; min-width:0; max-width:100%; border:1px solid rgb(var(--c-hairline)/.2); border-radius:999px; background:rgb(var(--c-void)/.2); color:rgb(var(--c-paper)); padding:11px 16px; font-size:13px; }
+.management select option { background:rgb(var(--c-ink-900)); color:rgb(var(--c-paper)); }
+.management textarea { border-radius:18px; min-height:110px; resize:vertical; }
+.management input[type=checkbox] { accent-color:rgb(var(--accent)); width:16px; height:16px; flex-shrink:0; }
+.management input::placeholder, .management textarea::placeholder { color:rgb(var(--c-paper-faint)/.8); }
+.management .manage-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.management .runtime-grid { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(260px,1fr); gap:20px; }
+.management .manage-wide { grid-column:1/-1; }
+.management details { border-top:1px solid rgb(var(--c-hairline)/.12); padding-top:12px; font-size:12px; color:rgb(var(--c-paper-faint)); }
+/* 表格最后一行已有底边框，紧随其后的 details 顶边框会叠出一条"空行"的错觉 */
+.management table + details { border-top:0; }
+/* 迁移计划预览面板：独立卡片，按「标题 / 摘要数字 / 明细表 / 非上游目录 / 操作」分段留白。
+   之前所有段落挤在 10px 间距里，勾选项紧贴表格与底部说明，视觉上完全糊在一起。 */
+.management .plan-panel { display:grid; gap:18px; min-width:0; margin:12px 0; padding:22px 24px; border:1px solid rgb(var(--c-hairline)/.18); border-radius:24px; background:rgb(var(--c-paper)/.05); }
+.management .plan-head { display:grid; gap:8px; }
+.management .plan-title { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.management .plan-title h2 { margin:0; }
+.management .plan-badge { display:inline-flex; align-items:center; gap:5px; padding:2px 10px; border-radius:999px; border:1px solid rgb(var(--c-hairline)/.24); font-size:11px; line-height:18px; color:rgb(var(--c-paper-faint)); }
+/* 与上方「安装包检查通过」结论行同色：可执行 = 绿色勾；需重新生成 = 琥珀色警告 */
+.management .plan-badge.is-ok { color:#10b981; border-color:rgb(16 185 129/.35); background:rgb(16 185 129/.07); }
+.management .plan-badge.is-dirty { color:#fbbf24; border-color:rgb(251 191 36/.4); background:rgb(251 191 36/.08); }
+.management .plan-route { margin:0; font:12px/1.7 'JetBrains Mono',monospace; color:rgb(var(--c-paper-faint)); overflow-wrap:anywhere; }
+.management .plan-facts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:0; }
+.management .plan-facts > div { display:grid; gap:4px; min-width:0; padding:12px 14px; border:1px solid rgb(var(--c-hairline)/.12); border-radius:16px; background:rgb(var(--c-void)/.18); }
+.management .plan-facts dt { font-size:11px; color:rgb(var(--c-paper-faint)); }
+.management .plan-facts dd { margin:0; font-size:14px; color:rgb(var(--c-paper-dim)); }
+.management .plan-ellipsis { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.management .plan-block { min-width:0; border:1px solid rgb(var(--c-hairline)/.12); border-radius:18px; overflow:hidden; }
+.management .plan-table { width:100%; border-collapse:collapse; font-size:12px; }
+.management .plan-table th, .management .plan-table td { padding:12px 16px; text-align:left; border-bottom:1px solid rgb(var(--c-hairline)/.1); overflow-wrap:anywhere; }
+.management .plan-table tr:last-child td { border-bottom:0; }
+.management .plan-table th { color:rgb(var(--c-paper-faint)); font-weight:500; background:rgb(var(--c-paper)/.03); }
+.management .plan-table td:nth-child(2), .management .plan-table td:nth-child(3) { white-space:nowrap; }
+.management .plan-details { margin:0; padding:14px 16px; border:1px solid rgb(var(--c-hairline)/.12); border-radius:18px; background:rgb(var(--c-void)/.14); }
+.management .plan-details summary { padding:0 0 4px; font-size:12px; }
+.management .plan-extra-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:8px 18px; margin:12px 0 0; }
+.management .plan-extra-grid .management-check { padding:6px 8px; border-radius:12px; }
+.management .plan-extra-grid .management-check:hover { background:rgb(var(--c-paper)/.05); }
+.management .plan-hint { margin:10px 0 0; font-size:11px; }
+.management .plan-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+/* 「删除计划」与主操作分开色系：靠右对齐，红色细描边，避免和「确认执行」混淆 */
+.management button.plan-delete { display:inline-flex; align-items:center; gap:6px; margin-left:auto; color:#f87171; border-color:rgb(248 113 113/.35); }
+.management button.plan-delete:hover { background:rgb(248 113 113/.08); border-color:rgb(248 113 113/.5); }
+/* 迁移前预检卡：版本表 / 数据库破坏性预警 / 节点清单，折在预览顶部 */
+.management .plan-preflight { margin:0; padding:14px 16px; border:1px solid rgb(var(--c-hairline)/.14); border-radius:18px; background:rgb(var(--c-void)/.12); }
+.management .plan-preflight-summary { display:flex; align-items:center; gap:8px; padding:0 0 8px; font-size:12px; color:rgb(var(--c-paper-dim)); cursor:pointer; }
+.management .plan-preflight-summary::-webkit-details-marker { display:none; }
+.management .plan-preflight-summary::marker { content:''; }
+/* display:flex 会吃掉 <details> 默认的三角箭头，自己画一个，否则「可展开」没有视觉线索 */
+.management .plan-preflight-summary::after { content:''; flex:none; width:6px; height:6px; margin-left:2px; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:rotate(45deg); transform-origin:center; transition:transform .18s ease; opacity:.7; }
+.management .plan-preflight[open] > .plan-preflight-summary::after { transform:rotate(-135deg); }
+.management .plan-preflight-summary.is-ok { color:rgb(var(--c-paper-dim)); }
+.management .plan-preflight-summary.is-ok svg { color:#10b981; }
+/* 有风险时摘要行整条变琥珀色，并带一个「N 项需留意」计数胶囊 */
+.management .plan-preflight-summary.is-warn { color:#fbbf24; }
+.management .plan-preflight-count { margin-left:auto; padding:1px 9px; border-radius:999px; border:1px solid rgb(var(--c-hairline)/.22); font-size:10px; color:rgb(var(--c-paper-faint)); }
+.management .plan-preflight-count.is-ok { color:#10b981; border-color:rgb(16 185 129/.35); }
+.management .plan-preflight-summary.is-warn .plan-preflight-count { color:#fbbf24; border-color:rgb(251 191 36/.4); background:rgb(251 191 36/.08); }
+.management .plan-preflight-table { margin-top:8px; }
+.management .plan-cell-note { display:block; margin-top:2px; font-size:10px; line-height:1.5; color:rgb(var(--c-paper-faint)/.85); }
+.management .plan-preflight-warn { margin-top:10px; border-left:2px solid #fbbf24; padding:8px 12px; background:rgb(251 191 36/.06); border-radius:0 12px 12px 0; font-size:12px; line-height:1.7; }
+.management .plan-loss-list { list-style:none; margin:8px 0 0; padding:0; display:grid; gap:4px; }
+.management .plan-loss-list li { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:11px; color:rgb(var(--c-paper-faint)); }
+.management .plan-preflight-nodes { margin-top:10px; }
+.management .plan-preflight-nodes ul { list-style:none; margin:6px 0 0; padding:0; display:grid; gap:6px; }
+.management .plan-preflight-nodes li { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:12px; }
+.management .plan-tag { padding:1px 8px; border-radius:999px; border:1px solid rgb(var(--c-hairline)/.2); font-size:10px; color:rgb(var(--c-paper-faint)); }
+.management .plan-tag-git { color:#fbbf24; border-color:rgb(251 191 36/.4); }
+.management .plan-tag-bad { color:#f87171; border-color:rgb(248 113 113/.4); background:rgb(248 113 113/.06); }
+/* 迁移进度条：阶段名 + 百分比 + 细轨 + 说明行（含字节数/ETA） */
+.management .migrate-progress { display:grid; gap:6px; min-width:0; }
+.management .migrate-progress-live { margin-top:4px; padding:12px 14px; border:1px solid rgb(var(--c-hairline)/.14); border-radius:16px; background:rgb(var(--c-void)/.16); }
+.management .migrate-progress-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
+.management .migrate-progress-stage { font-size:11px; font-weight:600; color:rgb(var(--c-paper-dim)); }
+.management .migrate-progress-pct { font:600 11px 'JetBrains Mono',monospace; color:rgb(var(--accent)); }
+.management .migrate-progress-track { position:relative; height:6px; border-radius:999px; background:rgb(var(--c-void)/.4); overflow:hidden; }
+.management .migrate-progress-fill { position:absolute; inset:0 auto 0 0; background:rgb(var(--accent)); border-radius:999px; transition:width .2s ease; }
+.management .migrate-progress-label { margin:0; font-size:11px; line-height:1.45; color:rgb(var(--c-paper-dim)); overflow-wrap:anywhere; }
+.management .migrate-progress-eta { color:rgb(var(--c-paper-faint)); }
+/* 第二条路线：仅升级 CUDA/torch 的展开区 */
+.management .plan-tg-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin:12px 0 0; }
+@media(max-width:560px) { .management .plan-tg-fields { grid-template-columns:1fr; } }
+.management code { font-size:11px; }
+.management summary { cursor:pointer; color:rgb(var(--c-paper-dim)); padding:4px 0; }
+.management pre { font:12px/1.8 'JetBrains Mono',monospace; white-space:pre-wrap; overflow-wrap:anywhere; max-height:320px; overflow:auto; padding:16px; background:rgb(var(--c-void)/.3); border:1px solid rgb(var(--c-hairline)/.1); border-radius:16px; }
+.management pre:empty, .management [role=status]:empty { display:none; }
+.management .manage-notice, .management [role=alert] { border-left:2px solid rgb(var(--accent)/.6); padding:10px 14px; background:rgb(var(--accent)/.04); border-radius:0 12px 12px 0; }
+/* 交互提示行（对齐版本页结论行）：图标 + 级别着色标题 + · + 小号说明；
+   级别色由内容 span 自带 text-ok / text-warn / text-bad（success / warn / error）。 */
+.management .manage-note { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px; margin:0; padding:8px 12px; border:1px solid rgb(var(--c-hairline)/.1); border-radius:12px; background:rgb(var(--c-paper)/.03); }
+.management [role=alert] { color:#f87171; border-color:#f87171; }
+.management .manage-truncate { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+.management .manage-table { overflow-x:auto; border:1px solid rgb(var(--c-hairline)/.12); border-radius:18px; }
+.management table { width:100%; border-collapse:collapse; font-size:12px; }
+.management th, .management td { padding:16px; text-align:left; border-bottom:1px solid rgb(var(--c-hairline)/.1); overflow-wrap:anywhere; }
+.management th { color:rgb(var(--c-paper-faint)); font-weight:500; background:rgb(var(--c-paper)/.03); }
+.management td { min-width:140px; } .management td:first-child { min-width:240px; }
+.management td button { margin:4px; }
+.management fieldset { min-width:0; }
+.management .manage-stack { display:grid; gap:16px; }
+.management .manage-card > button, .management .manage-stack > button { justify-self:start; }
+.management .manage-card > article { margin:0; }
+.management article > * + * { margin-top:10px; }
+.management .manage-fields > button { align-self:end; justify-self:start; }
+.management .manage-actions > label { flex:1 1 240px; }
+.management textarea[aria-label="工作流 JSON"] { min-height:220px; font-family:'JetBrains Mono',monospace; }
+.management .management-header > * + * { margin-top:8px; }
+.management .manage-heading details p { margin-top:8px; }
+.management .status-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.management .status-grid dt { font-size:11px; color:rgb(var(--c-paper-faint)); margin-bottom:6px; }
+.management .status-grid dd { font-size:16px; color:rgb(var(--c-paper-dim)); }
+@media(max-width:850px) { .management .runtime-grid { grid-template-columns:1fr; } .management .manage-card { padding:20px; } .management .plan-panel { padding:20px; } .management .plan-facts { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:560px) { .management .manage-fields { grid-template-columns:1fr; } .management .management-tabs { border-radius:20px; } .management .plan-facts { grid-template-columns:1fr; } .management .plan-extra-grid { grid-template-columns:1fr; } }
+
+/* 管理区下拉弹层与版本页（Versions.vue）逐项一致。弹层 Teleport 到 body，
+   组件 scoped 规则不保证参与，这里用全局规则统一，不依赖 data-v。 */
+.management-select-popup.version-select-dropdown { border-radius:16px; padding:4px 6px; }
+.management-select-popup .version-select-option { font-size:13px; line-height:1.5; padding:11px 16px; margin:2px 0; gap:0.6rem; }
+.management-select-popup .version-select-option > span:first-of-type { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
+.management-select-popup .version-select-option > svg { flex-shrink:0; }
